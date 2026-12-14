@@ -31,6 +31,18 @@ class Settings(BaseSettings):
     capcut_mcp_transport: Literal["stdio", "streamable-http"] = "stdio"
     capcut_mcp_host: str = "127.0.0.1"
     capcut_mcp_port: int = 8100
+    # Comma-separated folders media must live under. Empty allows any local file,
+    # which is fine while the only caller is a local agent; set it before exposing
+    # the server to anything else.
+    media_root_dirs: str = ""
+
+    @property
+    def media_roots(self) -> list[Path]:
+        return [
+            Path(part.strip()).expanduser().resolve()
+            for part in self.media_root_dirs.split(",")
+            if part.strip()
+        ]
 
     @field_validator("data_root_dir", "capcut_drafts_dir")
     @classmethod

@@ -96,6 +96,43 @@ def check(spec: DraftSpec) -> list[Issue]:
                     message=f"overlay runs past the reel's end ({total:.3f}s) and will be cut short",
                 )
             )
+    for item in spec.audio:
+        where = f"audio {item.id}"
+        if not Path(item.source_path).is_file():
+            issues.append(
+                Issue(
+                    severity="error",
+                    where=where,
+                    message=f"source file is missing: {item.source_path}",
+                )
+            )
+        if item.source_end_s > item.source_duration_s + _TOLERANCE_S:
+            issues.append(
+                Issue(
+                    severity="error",
+                    where=where,
+                    message=(
+                        f"source_end_s {item.source_end_s} is past the end of the source "
+                        f"({item.source_duration_s:.3f}s)"
+                    ),
+                )
+            )
+        if spec.clips and item.timeline_start_s >= total:
+            issues.append(
+                Issue(
+                    severity="error",
+                    where=where,
+                    message=f"audio starts at {item.timeline_start_s}s, after the reel ends ({total:.3f}s)",
+                )
+            )
+        elif spec.clips and item.timeline_end_s > total + _TOLERANCE_S:
+            issues.append(
+                Issue(
+                    severity="warning",
+                    where=where,
+                    message=f"audio runs past the reel's end ({total:.3f}s) and will be cut short",
+                )
+            )
     return issues
 
 

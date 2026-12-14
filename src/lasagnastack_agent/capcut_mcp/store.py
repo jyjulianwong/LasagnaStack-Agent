@@ -8,6 +8,7 @@ never leave a half-written spec behind.
 
 import os
 import re
+import shutil
 import tempfile
 from pathlib import Path
 
@@ -41,6 +42,13 @@ class DraftStore:
         spec.updated_at = now_utc()
         self._write(spec)
         return spec
+
+    def delete(self, draft_id: str) -> None:
+        """Removes the spec, its local CapCut build and its preview."""
+        directory = self.draft_dir(draft_id)
+        if not (directory / "draft.json").is_file():
+            raise ValueError(f"no draft {draft_id!r}")
+        shutil.rmtree(directory)
 
     def list(self) -> list[DraftSpec]:
         if not self.root.is_dir():

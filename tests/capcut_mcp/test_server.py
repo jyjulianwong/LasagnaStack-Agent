@@ -24,9 +24,16 @@ EXPECTED_TOOLS = {
     "set_caption",
     "remove_caption",
     "add_overlay",
+    "update_overlay",
     "remove_overlay",
+    "add_audio",
+    "update_audio",
+    "remove_audio",
     "validate_draft",
+    "render_preview",
     "save_draft",
+    "delete_draft",
+    "import_capcut_draft",
 }
 
 
@@ -146,7 +153,85 @@ def test_errors_come_back_as_tool_errors(settings: Settings, landscape: Path) ->
     )
     assert all(result.isError for result in results)
     assert "no draft" in _text(results[0])
-    assert "not an .mp4" in _text(results[1])
+    assert "not a supported media file" in _text(results[1])
     assert "must be after" in _text(results[2])
     assert "no clips" in _text(results[3])
     assert "no clip" in _text(results[4])
+
+
+def test_new_tools_end_to_end(
+    settings: Settings, landscape: Path, portrait: Path, still: Path, music: Path
+) -> None:
+    _, (created,) = Session(settings).run([("create_draft", {"name": "Full"})])
+    draft_id = _json(created)["draft_id"]
+    _, results = Session(settings).run(
+        [
+            (
+                "add_clip",
+                {
+                    "draft_id": draft_id,
+                    "source_path": str(landscape),
+                    "source_start_s": 0,
+                    "source_end_s": 2,
+                    "zoom_end": 1.2,
+                },
+            ),
+            (
+                "add_clip",
+                {
+                    "draft_id": draft_id,
+                    "source_path": str(still),
+                    "source_start_s": 0,
+                    "source_end_s": 1.5,
+                },
+            ),
+            ("add_audio", {"draft_id": draft_id, "source_path": str(music), "fade_out_s": 1}),
+            ("add_overlay", {"draft_id": draft_id, "text": "T", "start_s": 0, "end_s": 1}),
+        ]
+    )
+    summary = _json(results[3])
+    assert [c["media_type"] for c in summary["clips"]] == ["video", "image"]
+    (audio,) = summary["audio"]
+    assert audio["source_end_s"] == 3.5  # Fitted to the reel's length by default.
+    overlay_id = summary["overlays"][0]["id"]
+
+    _, results = Session(settings).run(
+        [
+            (
+                "update_overlay",
+                {"draft_id": draft_id, "overlay_id": overlay_id, "text": "New", "shadow": True},
+            ),
+            ("update_audio", {"draft_id": draft_id, "audio_id": audio["id"], "volume": 0.4}),
+            ("render_preview", {"draft_id": draft_id, "width": 180}),
+            ("save_draft", {"draft_id": draft_id}),
+        ]
+    )
+    overlay = _json(results[0])["overlays"][0]
+    assert overlay["text"] == "New" and overlay["style"]["shadow"] is True
+    assert overlay["style"]["size"] == 8.0  # Untouched style fields are kept.
+    assert _json(results[1])["audio"][0]["volume"] == 0.4
+    preview = _json(results[2])
+    assert Path(preview["path"]).is_file() and preview["width"] == 180
+    capcut_path = _json(results[3])["capcut_path"]
+
+    _, results = Session(settings).run(
+        [
+            ("import_capcut_draft", {"path": capcut_path, "name": "Imported"}),
+            ("delete_draft", {"draft_id": draft_id, "remove_from_capcut": True}),
+            ("list_drafts", {}),
+        ]
+    )
+    imported = _json(results[0])
+    assert imported["name"] == "Imported" and len(imported["clips"]) == 2
+    assert _json(results[1])["removed_capcut_project"] == capcut_path
+    assert not Path(capcut_path).exists()
+    root = json.loads((settings.capcut_drafts_dir / "root_meta_info.json").read_text())
+    assert all(e["draft_fold_path"] != capcut_path for e in root["all_draft_store"])
+    assert [d["name"] for d in _json(results[2])] == ["Imported"]
+
+
+def test_media_allowlist(settings: Settings, landscape: Path, tmp_path: Path) -> None:
+    locked = settings.model_copy(update={"media_root_dirs": str(tmp_path / "elsewhere")})
+    _, results = Session(locked).run([("probe_media", {"path": str(landscape)})])
+    assert results[0].isError
+    assert "outside the allowed media folders" in _text(results[0])

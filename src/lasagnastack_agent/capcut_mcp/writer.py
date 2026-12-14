@@ -23,9 +23,14 @@ from typing import Any
 
 from pycapcut import (
     SEC,
+    AudioMaterial,
+    AudioSegment,
     ClipSettings,
     DraftFolder,
+    KeyframeProperty,
+    TextBackground,
     TextSegment,
+    TextShadow,
     TrackType,
     VideoMaterial,
     VideoSegment,
@@ -100,9 +105,13 @@ class CapCutWriter:
         # other: one track per overlay.
         for overlay in spec.overlays:
             script.add_track(TrackType.text, overlay.id)
+        # Audio items may overlap each other too: one track each.
+        for item in spec.audio:
+            script.add_track(TrackType.audio, item.id)
 
         position_us = 0
         for clip in spec.clips:
+            # pyCapCut treats .jpg/.png as a "photo" material of unlimited length.
             material = VideoMaterial(clip.source_path)
             info = probe(Path(clip.source_path))
             material.width, material.height = info.width, info.height
@@ -116,10 +125,17 @@ class CapCutWriter:
                 CapCutTimerange(position_us, target_us),
                 source_timerange=CapCutTimerange(start_us, source_us),
                 speed=clip.speed,
+                volume=clip.volume,
                 clip_settings=_crop_settings(
                     clip.crop, info.width, info.height, spec.width, spec.height
                 ),
             )
+            if clip.has_zoom:
+                # Keyframe offsets are relative to the segment's start on the timeline.
+                segment.add_keyframe(KeyframeProperty.uniform_scale, 0, clip.zoom_start)
+                segment.add_keyframe(
+                    KeyframeProperty.uniform_scale, max(target_us - 1, 0), clip.zoom_end
+                )
             if clip.transition_out != "cut":
                 segment.add_transition(catalog.TRANSITIONS[clip.transition_out])
             script.add_segment(segment)
@@ -149,6 +165,21 @@ class CapCutWriter:
                 overlay.id,
             )
 
+        for item in spec.audio:
+            # Clamped to the reel's end, so music never extends the project.
+            audio_us = min(
+                round(item.duration_s * SEC), position_us - round(item.timeline_start_s * SEC)
+            )
+            audio_segment = AudioSegment(
+                AudioMaterial(item.source_path),
+                CapCutTimerange(round(item.timeline_start_s * SEC), audio_us),
+                source_timerange=CapCutTimerange(round(item.source_start_s * SEC), audio_us),
+                volume=item.volume,
+            )
+            if item.fade_in_s or item.fade_out_s:
+                audio_segment.add_fade(round(item.fade_in_s * SEC), round(item.fade_out_s * SEC))
+            script.add_segment(audio_segment, item.id)
+
         script.save()
         _patch_platform(folder / _CONTENT_FILE, self.app_version)
         return folder
@@ -166,27 +197,40 @@ class CapCutWriter:
 
         path_map: dict[str, str] = {}
         used_names: set[str] = set()
-        for clip in spec.clips:
-            if clip.source_path in path_map:
+        for source_path in [clip.source_path for clip in spec.clips] + [
+            item.source_path for item in spec.audio
+        ]:
+            if source_path in path_map:
                 continue
-            source = Path(clip.source_path)
+            source = Path(source_path)
             name = source.name
             if name in used_names:  # Same file name from two different folders.
                 name = f"{len(used_names)}_{name}"
             used_names.add(name)
             shutil.copy2(source, dest / name)
-            path_map[clip.source_path] = str(dest / name)
+            path_map[source_path] = str(dest / name)
 
         content_path = dest / _CONTENT_FILE
         content = _read_json(content_path)
-        for video in content.get("materials", {}).get("videos", []):
-            if video.get("path") in path_map:
-                video["path"] = path_map[video["path"]]
+        materials = content.get("materials", {})
+        for material in materials.get("videos", []) + materials.get("audios", []):
+            if material.get("path") in path_map:
+                material["path"] = path_map[material["path"]]
         _write_json(content_path, content)
 
         _update_draft_meta_info(dest, self.capcut_drafts_dir, content)
         _register_in_root_meta_info(dest, self.capcut_drafts_dir)
         return dest
+
+    def unregister(self, dest: Path) -> None:
+        """Drop a project from CapCut's home-screen index (the caller deletes the folder)."""
+        root_path = self.capcut_drafts_dir / "root_meta_info.json"
+        if not root_path.exists():
+            return
+        root = _read_json(root_path)
+        store: list[dict[str, Any]] = root.get("all_draft_store", [])
+        store[:] = [item for item in store if item.get("draft_fold_path") != str(dest)]
+        _write_json(root_path, root)
 
 
 def _sanitise(name: str) -> str:
@@ -240,6 +284,12 @@ def _text_segment(text: str, start_us: int, end_us: int, position: str, style: T
             auto_wrapping=True,
         ),
         border=border,
+        shadow=TextShadow(alpha=0.8) if style.shadow else None,
+        background=(
+            TextBackground(color=style.background_color, alpha=style.background_alpha)
+            if style.background_color
+            else None
+        ),
         clip_settings=ClipSettings(transform_y=catalog.POSITION_Y[position]),
     )
     if style.animation_in:

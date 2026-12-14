@@ -3,31 +3,23 @@ import subprocess
 from pathlib import Path
 
 import pytest
+from PIL import Image
 
 from lasagnastack_agent.common.settings import Settings
 
 
-def _make_clip(path: Path, size: str, seconds: float) -> Path:
-    subprocess.run(
-        [
-            "ffmpeg",
-            "-loglevel",
-            "error",
-            "-f",
-            "lavfi",
-            "-i",
-            f"color=c=blue:size={size}:rate=30",
-            "-t",
-            str(seconds),
-            "-c:v",
-            "libx264",
-            "-pix_fmt",
-            "yuv420p",
-            "-y",
-            str(path),
-        ],
-        check=True,
-    )
+def _ffmpeg(*args: str) -> None:
+    subprocess.run(["ffmpeg", "-loglevel", "error", "-y", *args], check=True)
+
+
+def _make_clip(path: Path, size: str, seconds: float, with_audio: bool = False) -> Path:
+    audio = ["-f", "lavfi", "-i", "sine=frequency=440:sample_rate=44100"] if with_audio else []
+    _ffmpeg(
+        "-f", "lavfi", "-i", f"testsrc2=size={size}:rate=30", *audio,
+        "-t", str(seconds), "-c:v", "libx264", "-pix_fmt", "yuv420p",
+        *(["-c:a", "aac", "-shortest"] if with_audio else []),
+        str(path),
+    )  # fmt: skip
     return path
 
 
@@ -35,7 +27,10 @@ def _make_clip(path: Path, size: str, seconds: float) -> Path:
 def clips_dir(tmp_path_factory: pytest.TempPathFactory) -> Path:
     directory = tmp_path_factory.mktemp("clips")
     _make_clip(directory / "landscape.mp4", "1920x1080", 3.0)
-    _make_clip(directory / "portrait.mp4", "1080x1920", 2.0)
+    _make_clip(directory / "portrait.mp4", "1080x1920", 2.0, with_audio=True)
+    _ffmpeg("-f", "lavfi", "-i", "sine=frequency=220:sample_rate=44100", "-t", "8",
+            str(directory / "music.mp3"))  # fmt: skip
+    Image.new("RGB", (1200, 800), (200, 80, 40)).save(directory / "still.png")
     return directory
 
 
@@ -47,6 +42,16 @@ def landscape(clips_dir: Path) -> Path:
 @pytest.fixture
 def portrait(clips_dir: Path) -> Path:
     return clips_dir / "portrait.mp4"
+
+
+@pytest.fixture
+def music(clips_dir: Path) -> Path:
+    return clips_dir / "music.mp3"
+
+
+@pytest.fixture
+def still(clips_dir: Path) -> Path:
+    return clips_dir / "still.png"
 
 
 @pytest.fixture
