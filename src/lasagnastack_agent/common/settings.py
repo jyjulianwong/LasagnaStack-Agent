@@ -36,6 +36,25 @@ class Settings(BaseSettings):
     # the server to anything else.
     media_root_dirs: str = ""
 
+    # Agents only (src/lasagnastack_agent/agent/).
+    # Gemini Developer API key (aistudio.google.com/apikey). Exported as GOOGLE_API_KEY
+    # for ADK when that isn't already set.
+    gemini_api_key: str = ""
+    # The model every LLM agent runs on, and the one that watches video (footage
+    # analysis and preview review). Both must accept video for the latter.
+    agent_model: str = "gemini-2.5-flash"
+    video_model: str = "gemini-2.5-flash"
+    # Review rounds (render, watch, fix) before the cut ships as-is.
+    review_max_rounds: int = 3
+    # Footage analysis calls in flight at once.
+    analyse_max_workers: int = 4
+
+    # Web backend only (src/lasagnastack_agent/web/).
+    web_host: str = "127.0.0.1"
+    web_port: int = 8200
+    # The frontend's origin(s), comma-separated, for CORS during `npm run dev`.
+    web_cors_origins: str = "http://localhost:5173"
+
     @property
     def media_roots(self) -> list[Path]:
         return [

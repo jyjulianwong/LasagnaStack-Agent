@@ -19,6 +19,16 @@ capcut-mcp = [
     "pymediainfo>=7.0,<8.0",
 ]
 
+# Installed by the ADK agents (and the web backend that serves them). Spawns the
+# CapCut MCP server as a subprocess, so a local install wants both extras.
+agent = [
+    "av>=14.0,<17.0",
+    "google-adk>=2.16,<3.0",
+    "google-genai>=3.0,<4.0",
+    "opencv-python-headless>=4.10,<5.0",
+    "scenedetect>=0.7,<0.8",
+]
+
 [dependency-groups]
 dev = [
     "mypy>=1.13,<2.0",
@@ -30,6 +40,7 @@ dev = [
 
 [project.scripts]
 lasagnastack-capcut-mcp = "lasagnastack_agent.capcut_mcp.server:main"
+lasagnastack-agent = "lasagnastack_agent.agent.cli:main"
 
 [build-system]
 requires = ["hatchling"]
@@ -61,7 +72,7 @@ files = ["src", "tests"]
 
 [[tool.mypy.overrides]]
 # Neither ships type information.
-module = ["pycapcut.*", "pymediainfo.*"]
+module = ["pycapcut.*", "pymediainfo.*", "scenedetect.*", "av.*"]
 ignore_missing_imports = true
 
 [tool.pytest.ini_options]
