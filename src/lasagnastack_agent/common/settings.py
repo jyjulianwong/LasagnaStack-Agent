@@ -1,0 +1,42 @@
+from pathlib import Path
+from typing import Literal
+
+from pydantic import field_validator
+from pydantic_settings import BaseSettings, SettingsConfigDict
+
+
+class Settings(BaseSettings):
+    """Runtime configuration for every LasagnaStack Agent deployable.
+
+    Values are read from `LSA_`-prefixed environment variables, falling back to a
+    git-ignored `.env` file for local development. Nothing is required at
+    construction time: each deployable validates only the fields it uses.
+    """
+
+    model_config = SettingsConfigDict(env_prefix="LSA_", env_file=".env", extra="ignore")
+
+    log_level: str = "INFO"
+    # Draft specs (`drafts/<id>/draft.json`) and locally built CapCut folders live
+    # here. Outside the repo, and outside iCloud-synced folders.
+    data_root_dir: Path = Path("~/LasagnaStack-Agent/Data")
+
+    # CapCut MCP server only.
+    # CapCut Desktop (macOS) reads drafts from here and lists the ones registered in
+    # its `root_meta_info.json`. A missing folder means "CapCut not installed":
+    # drafts are still built locally, just not exported.
+    capcut_drafts_dir: Path = Path("~/Movies/CapCut/User Data/Projects/com.lveditor.draft")
+    # The CapCut Desktop version this draft format was verified against. Stamped into
+    # each draft's `platform` block (pyCapCut's template says Windows otherwise).
+    capcut_app_version: str = "8.5.0"
+    capcut_mcp_transport: Literal["stdio", "streamable-http"] = "stdio"
+    capcut_mcp_host: str = "127.0.0.1"
+    capcut_mcp_port: int = 8100
+
+    @field_validator("data_root_dir", "capcut_drafts_dir")
+    @classmethod
+    def _expand_home(cls, value: Path) -> Path:
+        return value.expanduser()
+
+
+def get_settings() -> Settings:
+    return Settings()

@@ -1,0 +1,30 @@
+# Python
+__pycache__/
+*.py[cod]
+.venv/
+*.egg-info/
+.pytest_cache/
+.mypy_cache/
+.ruff_cache/
+.coverage
+htmlcov/
+
+# Env / secrets
+.env
+.env.*
+!.env.example
+
+# Node (frontend/, once it exists)
+node_modules/
+dist/
+
+# OS
+.DS_Store
+
+# Project
+AGENTS.md
+CLAUDE.md
+TODO.md
+# Drafts and media live in LSA_DATA_ROOT_DIR (default ~/LasagnaStack-Agent/Data),
+# outside the repo. This only guards against a data folder accidentally created inside it.
+data/
