@@ -1,0 +1,94 @@
+@tailwind base;
+@tailwind components;
+@tailwind utilities;
+
+/* Kitchen-porcelain base, basil ink, saffron for "your turn". */
+:root {
+  --porcelain: #e9eef2;
+  --plate: #ffffff;
+  --ink: #17212b;
+  --muted: #5d6b78;
+  --basil: #2f6b4f;
+  --saffron: #f2b33d;
+  --rule: #cdd6de;
+
+  /* The A2UI basic catalog reads these. */
+  --a2ui-color-primary: var(--basil);
+  --a2ui-color-on-primary: #ffffff;
+  --a2ui-color-surface: var(--plate);
+  --a2ui-color-on-surface: var(--ink);
+  --a2ui-color-background: var(--plate);
+  --a2ui-color-on-background: var(--ink);
+  --a2ui-color-border: var(--rule);
+  --a2ui-color-input: var(--porcelain);
+  --a2ui-color-on-input: var(--ink);
+  --a2ui-text-color-text: var(--ink);
+  --a2ui-text-caption-color: var(--muted);
+  --a2ui-textfield-color-border-focus: var(--basil);
+  --default-font-family: "Bricolage Grotesque", system-ui, sans-serif;
+}
+
+html {
+  background: var(--porcelain);
+  color: var(--ink);
+}
+
+body {
+  font-family: "Bricolage Grotesque", system-ui, sans-serif;
+  font-optical-sizing: auto;
+  line-height: 1.5;
+}
+
+:focus-visible {
+  outline: 3px solid var(--saffron);
+  outline-offset: 2px;
+}
+
+/* A2UI's Video fills its column; make it a phone-shaped 9:16 frame instead. */
+.stage video {
+  aspect-ratio: 9 / 16 !important;
+  height: min(68vh, 620px) !important;
+  width: auto !important;
+  max-width: 100% !important;
+  margin-inline: auto !important;
+  display: block !important;
+  border-radius: 20px;
+  background: var(--ink);
+  object-fit: contain;
+}
+
+.stage h3 {
+  font-size: 1.5rem;
+  font-weight: 800;
+  letter-spacing: -0.01em;
+  line-height: 1.15;
+}
+
+.stage h4 {
+  font-size: 1.1rem;
+  font-weight: 700;
+}
+
+.stage ul {
+  list-style: none;
+  padding: 0;
+}
+
+.stage li {
+  padding: 0.2rem 0;
+  border-bottom: 1px solid var(--rule);
+}
+
+.stage code {
+  font-size: 0.85em;
+  word-break: break-all;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  *,
+  *::before,
+  *::after {
+    animation: none !important;
+    transition: none !important;
+  }
+}

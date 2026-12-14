@@ -1,6 +1,6 @@
 """`lasagnastack-agent`: run the agents from a terminal, and score their output.
 
-    lasagnastack-agent make ./my_clips/ [--skill skill.md] [--name "Hana Don"]
+    lasagnastack-agent make ./my_clips/ [--skill skill.md] [--name "Hana Don"] [--review]
     lasagnastack-agent eval CANDIDATE REFERENCE
 
 `make` takes the same input folder as LasagnaStack v1: the clips plus one brief .txt
@@ -16,6 +16,7 @@ from pathlib import Path
 
 from google.adk.events import Event
 
+from lasagnastack_agent.agent.approval import ApprovalDecision, ApprovalRequest
 from lasagnastack_agent.agent.evals import score
 from lasagnastack_agent.agent.run import run_reel, step_name
 from lasagnastack_agent.capcut_mcp.importer import import_draft
@@ -46,6 +47,21 @@ def _progress(event: Event) -> None:
             print(f"[{step}] {text[:300]}", file=sys.stderr)
 
 
+async def _ask_in_terminal(request: ApprovalRequest) -> ApprovalDecision:
+    """--review: show the cut, then approve it or send notes back to the critic."""
+    print(
+        f"\nCut ready for review: {request.clip_count} clips, {request.duration_s:.1f}s, "
+        f"after {request.review_rounds} review round(s).\nPreview: {request.preview_path}",
+        file=sys.stderr,
+    )
+    for round_number, issues in enumerate(request.issues_fixed, start=1):
+        print(f"  round {round_number} fixed: {'; '.join(issues)}", file=sys.stderr)
+    answer = await asyncio.to_thread(input, "Approve? [Y]es, or type notes for changes: ")
+    if answer.strip().lower() in ("", "y", "yes"):
+        return ApprovalDecision(decision="approve")
+    return ApprovalDecision(decision="revise", feedback=answer.strip())
+
+
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(prog="lasagnastack-agent")
     commands = parser.add_subparsers(dest="command", required=True)
@@ -53,6 +69,9 @@ def main(argv: list[str] | None = None) -> int:
     make.add_argument("clips_dir", type=Path)
     make.add_argument("--skill", type=Path, help="Account skill Markdown file.")
     make.add_argument("--name", help="Project name (default: the folder's name).")
+    make.add_argument(
+        "--review", action="store_true", help="Approve the cut (or send notes) before styling."
+    )
     evaluate = commands.add_parser("eval", help="Score a draft against a hand-edited reference.")
     evaluate.add_argument("candidate", type=Path)
     evaluate.add_argument("reference", type=Path)
@@ -69,7 +88,12 @@ def main(argv: list[str] | None = None) -> int:
         parser.error("set LSA_GEMINI_API_KEY (in .env) first")
     result = asyncio.run(
         run_reel(
-            settings, args.clips_dir, skill_path=args.skill, name=args.name, on_event=_progress
+            settings,
+            args.clips_dir,
+            skill_path=args.skill,
+            name=args.name,
+            on_event=_progress,
+            approve=_ask_in_terminal if args.review else None,
         )
     )
     print(

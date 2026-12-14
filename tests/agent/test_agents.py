@@ -9,6 +9,7 @@ from typing import Any
 import pytest
 
 from lasagnastack_agent.agent import agents
+from lasagnastack_agent.agent.approval import ApprovalDecision, ApprovalRequest
 from lasagnastack_agent.agent.run import run_reel
 from lasagnastack_agent.common.settings import Settings
 from tests.agent.fakes import FakeVideoModel, ScriptedLlm, Step
@@ -69,6 +70,9 @@ def _scripts(shoot: Path, ids: list[str]) -> dict[str, list[Step]]:
             # Round 2: approve.
             ("record_review", lambda r: {"approved": True, "issues": []}),
             "Approved.",
+            # After the human asks for changes: make them, approve.
+            ("record_review", lambda r: {"approved": True, "issues": ["acted on notes"]}),
+            "Notes done.",
         ],
         "stylist": [
             ("get_draft", lambda r: {"draft_id": ids[0]}),
@@ -121,8 +125,18 @@ def test_full_run_offline(settings: Settings, shoot: Path, monkeypatch: pytest.M
             draft_ids.append(tool_context.state[agents.DRAFT_ID])
         return result
 
+    asked: list[ApprovalRequest] = []
+
+    async def reviewer(request: ApprovalRequest) -> ApprovalDecision:
+        asked.append(request)
+        if len(asked) == 1:
+            return ApprovalDecision(decision="revise", feedback="Open on the still instead.")
+        return ApprovalDecision(decision="approve")
+
     monkeypatch.setattr(agents, "remember_draft", spy)
-    result = asyncio.run(run_reel(settings, shoot, video_model=video, model=llm, name="Hana Don"))
+    result = asyncio.run(
+        run_reel(settings, shoot, video_model=video, model=llm, name="Hana Don", approve=reviewer)
+    )
 
     # Every scripted step was used, in agent order.
     assert {agent: llm.position.get(agent, 0) for agent in scripts} == {
@@ -130,11 +144,19 @@ def test_full_run_offline(settings: Settings, shoot: Path, monkeypatch: pytest.M
     }
     assert video.calls == ["ClipAnalysis", "ClipAnalysis", "PreviewReview"]
 
+    # The human saw a fresh preview twice, and their notes reached the critic.
+    assert len(asked) == 2
+    assert Path(asked[0].preview_path).is_file()
+    assert asked[0].review_rounds == 2 and asked[0].issues_fixed == [["sped up clip 2"]]
+    critic_prompts = [i for i in llm.instructions if "harsh but fair" in i]
+    assert "Open on the still instead." in critic_prompts[-1]
+    assert "Open on the still instead." not in critic_prompts[0]
+
     assert result.draft_id == draft_ids[0]
     assert result.saved_path and result.saved_path.startswith(str(settings.capcut_drafts_dir))
     assert result.post_caption == "Hana Don is the real deal. #soho"
     report = result.report
-    assert report.review_rounds == 2
+    assert report.review_rounds == 1  # Reset by the human's notes, then one more round.
     assert set(report.agents) >= {"footage", "director", "critic", "stylist", "captioner"}
     assert report.agents["director"].tool_calls == 7
     assert report.total_cost_usd == 0.0  # "fake-model" has no price.
@@ -168,6 +190,7 @@ def test_prompts_fill_every_token() -> None:
             "ROUND",
             "MAX_ROUNDS",
             "PREVIOUS_ISSUES",
+            "HUMAN_FEEDBACK",
         ],
         "stylist": ["SKILL", "BRIEF", "DRAFT_ID", "MUSIC", "FOOTAGE"],
         "captioner": ["SKILL", "BRIEF", "EDIT", "FOOTAGE", "DRAFT_ID"],

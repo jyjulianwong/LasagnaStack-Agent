@@ -30,6 +30,7 @@ class ScriptedLlm(BaseLlm):
     markers: dict[str, str]
     position: dict[str, int] = {}
     requests: list[str] = []
+    instructions: list[str] = []
 
     async def generate_content_async(
         self, llm_request: LlmRequest, stream: bool = False
@@ -37,6 +38,7 @@ class ScriptedLlm(BaseLlm):
         instruction = str(llm_request.config.system_instruction or "")
         agent = next(name for name, marker in self.markers.items() if marker in instruction)
         self.requests.append(agent)
+        self.instructions.append(instruction)
         index = self.position.get(agent, 0)
         self.position[agent] = index + 1
         step = self.scripts[agent][index]

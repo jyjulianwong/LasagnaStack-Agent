@@ -24,6 +24,7 @@ from google.genai import types
 from pydantic import BaseModel, Field
 
 from lasagnastack_agent.agent import agents, footage
+from lasagnastack_agent.agent.approval import ApprovalHook
 from lasagnastack_agent.agent.video_model import GeminiVideoModel, VideoModel
 from lasagnastack_agent.common.settings import Settings
 
@@ -87,6 +88,8 @@ async def run_reel(
     video_model: VideoModel | None = None,
     model: str | BaseLlm | None = None,
     on_event: Callable[[Event], None] | None = None,
+    approve: ApprovalHook | None = None,
+    run_id: str | None = None,
 ) -> RunResult:
     clips_dir = clips_dir.expanduser().resolve()
     brief = footage.find_brief(clips_dir)
@@ -95,12 +98,12 @@ async def run_reel(
         os.environ["GOOGLE_API_KEY"] = settings.gemini_api_key
 
     started = datetime.now(UTC)
-    run_id = f"{started:%Y%m%d_%H%M%S}_{uuid4().hex[:4]}"
+    run_id = run_id or f"{started:%Y%m%d_%H%M%S}_{uuid4().hex[:4]}"
     workspace = settings.data_root_dir / "runs" / run_id
     workspace.mkdir(parents=True)
     vm = video_model or GeminiVideoModel(settings.video_model, settings.gemini_api_key)
 
-    workflow = agents.build_workflow(settings, vm, model)
+    workflow = agents.build_workflow(settings, vm, model, approve)
     sessions = InMemorySessionService()
     runner = Runner(app_name=APP_NAME, node=workflow, session_service=sessions)
     session = await sessions.create_session(

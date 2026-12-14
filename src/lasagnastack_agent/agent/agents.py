@@ -3,13 +3,16 @@
 An ADK `Workflow` (the graph engine that replaces the deprecated Sequential/Loop agents):
 
     START → footage → director → critic → review_gate ─"again"→ critic
-                                                      └"done"──→ stylist → captioner
+                                                      └"done"──→ approval ─"revise"→ critic
+                                                                          └"approved"→ stylist → captioner
 
     footage      function node, no LLM: ingest + analyse (footage.py)
     director     LlmAgent + CapCut MCP: builds the first cut in a real draft
     critic       LlmAgent + CapCut MCP + watch_preview: renders, watches, fixes
     review_gate  function node: back to the critic until it approves or
                  LSA_REVIEW_MAX_ROUNDS is reached
+    approval     function node: a human approves the cut, or sends notes back to
+                 the critic (approval.py); skipped when no one is asked
     stylist      LlmAgent + CapCut MCP: fonts, colours, animations, transitions,
                  music; saves the draft into CapCut
     captioner    LlmAgent, structured output: the Instagram post caption
@@ -43,8 +46,11 @@ from google.adk.workflow import START, Workflow
 from mcp import StdioServerParameters
 
 from lasagnastack_agent.agent import footage
+from lasagnastack_agent.agent.approval import ApprovalHook, ApprovalRequest
 from lasagnastack_agent.agent.models import ClipInventory, PostCaption, PreviewReview
 from lasagnastack_agent.agent.video_model import VideoModel
+from lasagnastack_agent.capcut_mcp import preview
+from lasagnastack_agent.capcut_mcp.store import DraftStore
 from lasagnastack_agent.common.settings import Settings
 
 # Session state keys shared by the agents (and set up by run.py).
@@ -60,6 +66,7 @@ DRAFT_SUMMARY = "draft_summary"
 REVIEW_ROUND = "review_round"
 REVIEW_APPROVED = "review_approved"
 PREVIOUS_ISSUES = "previous_issues"
+HUMAN_FEEDBACK = "human_feedback"
 POST_CAPTION = "post_caption"
 SAVED_PATH = "saved_path"
 
@@ -169,6 +176,7 @@ def build_workflow(
     settings: Settings,
     video_model: VideoModel,
     model: str | BaseLlm | None = None,
+    approve: ApprovalHook | None = None,
 ) -> Workflow:
     llm = model if model is not None else settings.agent_model
 
@@ -210,6 +218,38 @@ def build_workflow(
         )
         ctx.route = "done" if done else "again"
 
+    async def approval(ctx: Context) -> str:
+        """Ask a human to approve the cut, with a fresh preview to watch."""
+        if approve is None:
+            ctx.route = "approved"
+            return "No reviewer: cut approved automatically."
+        store = DraftStore(settings.data_root_dir)
+        spec = store.load(ctx.state[DRAFT_ID])
+        rendered = await asyncio.to_thread(
+            preview.render, spec, store.draft_dir(spec.id) / "preview"
+        )
+        spec.last_preview_path = rendered.path
+        store.save(spec)
+        decision = await approve(
+            ApprovalRequest(
+                draft_id=spec.id,
+                preview_path=rendered.path,
+                duration_s=round(spec.duration_s, 3),
+                clip_count=len(spec.clips),
+                review_rounds=int(ctx.state.get(REVIEW_ROUND, 0)),
+                issues_fixed=list(ctx.state.get(PREVIOUS_ISSUES) or []),
+                timeline=spec.summary(),
+            )
+        )
+        if decision.decision == "approve":
+            ctx.route = "approved"
+            return "Cut approved by the reviewer."
+        ctx.state[HUMAN_FEEDBACK] = decision.feedback or "Make it better."
+        ctx.state[REVIEW_APPROVED] = False
+        ctx.state[REVIEW_ROUND] = 0  # A fresh set of rounds to act on the notes.
+        ctx.route = "revise"
+        return f"Reviewer asked for changes: {decision.feedback}"
+
     def common(ctx: ReadonlyContext) -> dict[str, str]:
         return {
             "SKILL": ctx.state.get(SKILL) or "(none)",
@@ -232,6 +272,7 @@ def build_workflow(
             ROUND=str(int(ctx.state.get(REVIEW_ROUND, 0)) + 1),
             MAX_ROUNDS=str(settings.review_max_rounds),
             PREVIOUS_ISSUES=previous,
+            HUMAN_FEEDBACK=ctx.state.get(HUMAN_FEEDBACK) or "None.",
             **common(ctx),
         )
 
@@ -318,7 +359,8 @@ def build_workflow(
         description="Turns a folder of raw clips and a brief into a styled CapCut draft.",
         edges=[
             (START, footage_node, director, critic, review_gate),
-            (review_gate, {"again": critic, "done": stylist}),
+            (review_gate, {"again": critic, "done": approval}),
+            (approval, {"revise": critic, "approved": stylist}),
             (stylist, captioner),
         ],
     )

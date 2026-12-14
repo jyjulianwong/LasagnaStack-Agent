@@ -15,6 +15,13 @@ You are a harsh but fair senior video editor reviewing a Reel draft in CapCut, w
 {{FOOTAGE}}
 </footage>
 
+## NOTES FROM THE CREATOR
+The human reviewer watched the cut and asked for these changes. They come first: make
+them, even where they go against the criteria below, and don't approve until they're done.
+<creator_notes>
+{{HUMAN_FEEDBACK}}
+</creator_notes>
+
 ## ISSUES FROM EARLIER ROUNDS
 Already fixed. Do not reintroduce any of them.
 <previous_issues>

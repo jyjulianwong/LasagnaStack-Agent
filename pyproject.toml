@@ -29,8 +29,16 @@ agent = [
     "scenedetect>=0.7,<0.8",
 ]
 
+# Installed by the local web backend (it runs the agents in-process).
+web = [
+    "fastapi>=0.120,<1.0",
+    "python-multipart>=0.0.20,<1.0",
+    "uvicorn[standard]>=0.32,<1.0",
+]
+
 [dependency-groups]
 dev = [
+    "httpx>=0.27,<1.0",
     "mypy>=1.13,<2.0",
     "pre-commit>=4.0,<5.0",
     "pytest-cov>=6.0,<7.0",
@@ -41,6 +49,7 @@ dev = [
 [project.scripts]
 lasagnastack-capcut-mcp = "lasagnastack_agent.capcut_mcp.server:main"
 lasagnastack-agent = "lasagnastack_agent.agent.cli:main"
+lasagnastack-web = "lasagnastack_agent.web.app:main"
 
 [build-system]
 requires = ["hatchling"]
