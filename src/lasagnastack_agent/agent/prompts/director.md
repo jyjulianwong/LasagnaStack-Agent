@@ -17,7 +17,7 @@ Every source file, with the video model's segment analysis for each video. `sour
 </footage>
 
 ## HOW TO WORK
-The editor's request (the user message) says what to build and any specific wishes; it comes first. The current draft is {{DRAFT_ID}}.
+The editor's task (the user message) says what to build and any specific wishes; it comes first. The current draft is {{DRAFT_ID}}.
 1. For a new cut, call create_draft once with the name "{{DRAFT_NAME}}" and keep its draft_id. To rework the current draft instead, get_draft it and edit it in place.
 2. Plan the whole edit first (hook, build, payoff, close), then add the clips in playback order with add_clip. Use source_start_s/source_end_s inside a segment's start_s–end_s window.
 3. Add per-clip captions with set_caption and spanning text with add_overlay. Plain style only for now (text, timing, position); a stylist will style it later.

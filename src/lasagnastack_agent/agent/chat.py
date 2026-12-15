@@ -41,6 +41,8 @@ from google.genai import types
 from pydantic import BaseModel, Field
 
 from lasagnastack_agent.agent import agents, providers
+from lasagnastack_agent.agent import state as keys
+from lasagnastack_agent.agent.contracts import Usage
 from lasagnastack_agent.agent.video_model import GeminiVideoModel, VideoModel
 from lasagnastack_agent.common.settings import Settings
 
@@ -183,13 +185,34 @@ class ChatEngine:
         self.runner = Runner(
             app=App(
                 name=APP_NAME,
-                root_agent=agents.build_editor(settings, self.video_model, model),
+                root_agent=agents.build_editor(
+                    settings, self.video_model, model, on_remote_usage=self._record_remote_usage
+                ),
                 plugins=[TurnPlugin(self.model_name)],
             ),
             session_service=self.sessions,
         )
         self.usage: dict[str, dict[str, AgentUsage]] = {}
         self.reports: dict[str, SessionReport] = {}
+
+    def _record_remote_usage(self, agent: str, used: Usage) -> None:
+        """A specialist ran in another process: its calls come back in its result, since
+        `TurnPlugin` only sees this one."""
+        turn = _turn.get()
+        if turn is None:
+            return
+        entry = turn[1].setdefault(agent, AgentUsage())
+        entry.model_calls += used.model_calls
+        entry.tool_calls += used.tool_calls
+        entry.input_tokens += used.input_tokens
+        entry.output_tokens += used.output_tokens
+        entry.thinking_tokens += used.thinking_tokens
+        entry.cost_usd = round(
+            providers.cost(
+                self.model_name, entry.input_tokens, entry.output_tokens, entry.thinking_tokens
+            ),
+            6,
+        )
 
     def session_dir(self, session_id: str) -> Path:
         return self.settings.data_root_dir / "sessions" / session_id
@@ -213,11 +236,11 @@ class ChatEngine:
             user_id=USER,
             session_id=session_id,
             state={
-                agents.UPLOADS_DIR: str(uploads.resolve()),
-                agents.WORKSPACE: str(folder / "work"),
-                agents.BRIEF: brief,
-                agents.DRAFT_NAME: name,
-                agents.SKILL: skill,
+                keys.UPLOADS_DIR: str(uploads.resolve()),
+                keys.WORKSPACE: str(folder / "work"),
+                keys.BRIEF: brief,
+                keys.DRAFT_NAME: name,
+                keys.SKILL: skill,
             },
         )
         self.usage[session_id] = {}

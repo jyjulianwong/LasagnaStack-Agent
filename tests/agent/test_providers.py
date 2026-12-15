@@ -11,7 +11,7 @@ from google.adk.models.lite_llm import LiteLlm, LiteLLMClient
 from litellm import ChatCompletionMessageToolCall, Choices, Message, ModelResponse
 from litellm.types.utils import Function, Usage
 
-from lasagnastack_agent.agent import agents, providers
+from lasagnastack_agent.agent import providers, toolkit
 from lasagnastack_agent.agent.chat import ChatEngine
 from lasagnastack_agent.common.settings import Settings
 from tests.agent.fakes import FakeVideoModel
@@ -106,7 +106,7 @@ def test_editor_on_openrouter_through_litellm(settings: Settings, tmp_path: Path
     # Every editor tool reached the provider as an OpenAI-style function, schema intact.
     tools = {t["function"]["name"]: t["function"] for t in first["tools"]}
     expected = {
-        *agents.EDITOR_TOOLS, "set_brief", "list_uploads", "analyse_footage", "watch_video",
+        *toolkit.EDITOR_TOOLS, "set_brief", "list_uploads", "analyse_footage", "watch_video",
         "offer_choices", "director", "critic", "stylist", "captioner",
     }  # fmt: skip
     assert set(tools) == expected

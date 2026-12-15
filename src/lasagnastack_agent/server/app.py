@@ -32,6 +32,7 @@ from pydantic import BaseModel, Field
 
 from lasagnastack_agent.agent import providers
 from lasagnastack_agent.agent.chat import ChatEngine
+from lasagnastack_agent.agent.launcher import managed_specialists
 from lasagnastack_agent.capcut_mcp.media import kind_of
 from lasagnastack_agent.common.logging import configure_logging
 from lasagnastack_agent.common.settings import Settings, get_settings
@@ -171,7 +172,8 @@ def create_app(settings: Settings, engine: ChatEngine | None = None) -> FastAPI:
 def main() -> None:
     settings = get_settings()
     configure_logging(settings.log_level)
-    uvicorn.run(create_app(settings), host=settings.web_host, port=settings.web_port)
+    with managed_specialists(settings) as effective:
+        uvicorn.run(create_app(effective), host=settings.web_host, port=settings.web_port)
 
 
 if __name__ == "__main__":

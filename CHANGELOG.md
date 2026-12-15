@@ -2,6 +2,45 @@
 
 The repo isn't versioned; entries are dated.
 
+## 2026-12-15: a typed contract between the editor and its specialists, and A2A
+
+**The boundary is now one module.** `agent/contracts.py` defines everything that crosses
+between the editor and a specialist: a typed request and result per specialist, the
+registry saying what each is for and what must be true before calling it, the JSON wire
+encoding, `build_request` (editor state -> request) and `apply_result` (result -> editor
+state). It imports no ADK. Specialists no longer read or write the editor's session state:
+their prompts are rendered from the request alone (`agent/specialists.py`), they return
+their result as their final message (assembled from their own MCP tool results, not from
+shared state), and the editor applies it (`agent/delegation.py`). The editor's tools are
+now `director(task)` etc. (was `request`); preconditions (no footage analysed, no draft
+yet) come back to the editor as an error it can act on instead of a wasted specialist run.
+
+**A2A transport, and the critic runs over it by default.** A specialist can run behind an
+A2A server (`lasagnastack-agent serve-specialist critic`, `agent/a2a_server.py`, ADK's
+`to_a2a`) and the editor calls it with ADK's `RemoteA2aAgent`. `LSA_REMOTE_SPECIALISTS=
+critic=http://127.0.0.1:8302` points the editor at one you run yourself. New
+`LSA_MANAGED_SPECIALISTS` (default `critic`) are the ones the app starts itself:
+`agent/launcher.py`'s `managed_specialists()` starts each as a child process on a free port,
+waits for its agent card, and stops it on exit, around `lasagnastack-web` and
+`lasagnastack-agent chat`/`make`. A managed specialist that won't start is an error, not a
+silent fallback; `LSA_MANAGED_SPECIALISTS=` runs everything in-process. A `ChatEngine` built
+directly (the tests) stays in-process. `google-adk[a2a]` is now part of the `agent` extra.
+Tested over a real HTTP hop (the critic behind a uvicorn A2A server) and with real child
+processes.
+
+Because `TurnPlugin` is per process, a remote specialist's cost would have vanished from
+`report.json`: results now carry `Usage` (model calls, tokens, tool calls, measured by the
+specialist from its own events) and the editor side adds it to the turn. What's lost for a
+remote specialist is the live step list (the chat shows "Critic is reviewing the cut", not
+each render and edit). Drafts and media are shared files, so both sides must run on one
+machine for now.
+
+Other changes: `agent/agents.py` is now the editor only; shared plumbing (prompts, CapCut
+tool lists, MCP toolset, `watch_video`) moved to `agent/toolkit.py`, and the editor's
+state keys to `agent/state.py`. `watch_video` is a factory so the critic judges against its
+request's brief. `ClipInventory.duration_s` defaults to `None` (stills round-tripped
+through state failed validation). `PostCaption` became `CaptionerResult`.
+
 ## 2026-12-15: OpenRouter models, and a provider registry
 
 The agents can run on any OpenRouter model, through ADK's `LiteLlm` (new dependency:

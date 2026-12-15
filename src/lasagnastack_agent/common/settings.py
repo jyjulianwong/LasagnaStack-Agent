@@ -54,6 +54,14 @@ class Settings(BaseSettings):
     review_max_rounds: int = 3
     # Footage analysis calls in flight at once.
     analyse_max_workers: int = 4
+    # Specialists the editor calls over A2A instead of in-process, as comma-separated
+    # name=url pairs, e.g. "critic=http://127.0.0.1:8302". Each is run with
+    # `lasagnastack-agent serve-specialist <name>` (needs the a2a extra). Empty = all local.
+    remote_specialists: str = ""
+    # Specialists the app runs itself as A2A servers (child processes it starts and stops;
+    # agent/launcher.py), so they're called over A2A with nothing for you to start. Empty
+    # runs every specialist in-process. Ones also named in remote_specialists are yours.
+    managed_specialists: str = "critic"
 
     # Web backend only (src/lasagnastack_agent/server/).
     web_host: str = "127.0.0.1"
@@ -68,6 +76,11 @@ class Settings(BaseSettings):
             for part in self.media_root_dirs.split(",")
             if part.strip()
         ]
+
+    @property
+    def remote_specialist_urls(self) -> dict[str, str]:
+        pairs = (part.partition("=") for part in self.remote_specialists.split(",") if part.strip())
+        return {name.strip(): url.strip().rstrip("/") for name, _, url in pairs}
 
     @field_validator("data_root_dir", "capcut_drafts_dir")
     @classmethod

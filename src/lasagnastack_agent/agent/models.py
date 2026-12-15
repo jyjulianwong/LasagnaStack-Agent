@@ -63,7 +63,7 @@ class ClipInventory(BaseModel):
 
     source_path: str
     media_type: Literal["video", "image", "audio"]
-    duration_s: float | None
+    duration_s: float | None = None
     width: int
     height: int
     scene_cut_times_s: list[float] = Field(default_factory=list)
@@ -79,7 +79,3 @@ class PreviewReview(BaseModel):
     problems: list[str] = Field(
         description="Concrete, fixable problems, each naming the timestamp (s) it occurs at."
     )
-
-
-class PostCaption(BaseModel):
-    caption: str = Field(description="The full Instagram caption, ready to paste.")

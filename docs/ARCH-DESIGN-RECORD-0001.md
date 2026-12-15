@@ -40,6 +40,37 @@ director, critic loop, human approval card, stylist, captioner) with a progress/
 UI. It was replaced the next day by the conversational editor: the brief was a chat
 interface where you can say anything, which a fixed graph can't offer.
 
+## The specialist boundary
+
+Specialists began as plain `AgentTool`s sharing the editor's session state: convenient, but
+the boundary was implicit. What a specialist could read was whatever was in state, what it
+changed leaked back through ADK's state-delta forwarding, and none of that would survive
+leaving the process. (ADK's own `RemoteA2aAgent` docs say it plainly: session state is
+local to each side of an A2A boundary; only message content crosses.)
+
+Decision: the editor owns the conversation's global state; a specialist is handed a typed
+request and returns a typed result, both defined in one module (`agent/contracts.py`) that
+imports no ADK. The editor's model never copies state into tool arguments: it writes a
+`task` sentence and code builds the request. Results are assembled by the specialist from
+its own MCP tool results, so nothing depends on shared state. Where a specialist runs is
+then only a transport choice (`delegation.build_transport`): in-process, or A2A with the
+same `LlmAgent` served by `lasagnastack-agent serve-specialist`.
+
+The critic runs over A2A by default; the director, stylist and captioner stay in-process.
+The critic was chosen because it is the most self-contained (render, watch, fix) and the
+one most likely to want its own model or machine later. The app starts it as a child
+process (`launcher.managed_specialists`, `LSA_MANAGED_SPECIALISTS`) so there is nothing
+extra to run, and a specialist that fails to start is an error rather than a quiet fall
+back to in-process, since the two differ in what you see. Why not all four: independent
+scaling and outside agents aren't needed yet, and each remote specialist loses its live
+step list (`TurnPlugin` is per process). Its cost isn't lost: results carry `Usage` and the
+editor adds it to the turn, which was needed the moment the critic became remote by default.
+
+Still open: draft writes aren't serialised across agents (the editor dispatches one
+specialist at a time, which keeps it safe today); specialists have no memory between calls
+(a fresh session per call, so a critic can't recall what it already fixed except from the
+timeline); and remote specialists need the draft and media on a shared disk.
+
 ## CapCut MCP server
 
 The community CapCut MCP servers surveyed (VectCutAPI and several smaller ones) all write
@@ -79,8 +110,10 @@ wants a choice and what the options are; it doesn't spend tokens on UI markup. R
 cards (e.g. a hook picker with clip thumbnails) are the same pattern with more
 components or a custom catalog.
 
-Transport is plain SSE + POST rather than A2A or AG-UI: one local client, one server.
-A2A/AG-UI earn their keep when other agents or hosted frontends connect.
+Transport between the browser and the server is plain SSE + POST rather than A2A or AG-UI:
+one local client, one server. A2A/AG-UI earn their keep there when hosted frontends or other
+agents connect. (Between the editor and its specialists A2A is used: see "The specialist
+boundary".)
 
 Practical notes from `@a2ui/react` 0.17 / `@a2ui/web_core` 0.18:
 - v1.0 `Text` has only `body`/`caption` variants; headings are Markdown, rendered via

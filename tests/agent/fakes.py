@@ -31,6 +31,7 @@ class ScriptedLlm(BaseLlm):
     position: dict[str, int] = {}
     requests: list[str] = []
     instructions: list[str] = []
+    first_messages: dict[str, list[str]] = {}  # Per agent: the user message at each call.
 
     async def generate_content_async(
         self, llm_request: LlmRequest, stream: bool = False
@@ -39,6 +40,10 @@ class ScriptedLlm(BaseLlm):
         agent = next(name for name, marker in self.markers.items() if marker in instruction)
         self.requests.append(agent)
         self.instructions.append(instruction)
+        first_user = next((c for c in llm_request.contents if c.role == "user"), None)
+        self.first_messages.setdefault(agent, []).append(
+            "".join(p.text or "" for p in (first_user.parts or [])) if first_user else ""
+        )
         index = self.position.get(agent, 0)
         self.position[agent] = index + 1
         step = self.scripts[agent][index]

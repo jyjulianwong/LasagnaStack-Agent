@@ -23,7 +23,7 @@ capcut-mcp = [
 # CapCut MCP server as a subprocess, so a local install wants both extras.
 agent = [
     "av>=14.0,<17.0",
-    "google-adk>=2.16,<3.0",
+    "google-adk[a2a]>=2.16,<3.0",  # a2a: specialists run as A2A servers
     "google-genai>=3.0,<4.0",
     "litellm>=1.80,<2.0",
     "opencv-python-headless>=4.10,<5.0",

@@ -27,7 +27,7 @@ def scripts() -> dict[str, list[Step]]:
 
     def remember_videos(r: dict[str, Any]) -> dict[str, Any]:
         seen["videos"] = [f["path"] for f in r["files"] if f["type"] == "video"]
-        return {"request": "A first cut, cosy and upbeat."}
+        return {"task": "A first cut, cosy and upbeat."}
 
     def add(n: int) -> Step:
         def args(r: dict[str, Any]) -> dict[str, Any]:

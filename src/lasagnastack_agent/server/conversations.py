@@ -16,7 +16,7 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
 
-from lasagnastack_agent.agent import agents
+from lasagnastack_agent.agent import state as keys
 from lasagnastack_agent.agent.chat import ChatEngine
 from lasagnastack_agent.capcut_mcp import preview
 from lasagnastack_agent.capcut_mcp.store import DraftStore
@@ -61,9 +61,9 @@ class Conversations:
         self.get(session_id)
         delta: dict[str, Any] = {}
         if name is not None:
-            delta[agents.DRAFT_NAME] = name
+            delta[keys.DRAFT_NAME] = name
         if skill is not None:
-            delta[agents.SKILL] = skill
+            delta[keys.SKILL] = skill
         if delta:
             await self.engine.update_state(session_id, delta)
 
@@ -163,7 +163,7 @@ class Conversations:
 
     async def _refresh_preview(self, conversation: Conversation) -> None:
         state = await self.engine.state(conversation.id)
-        draft_id = state.get(agents.DRAFT_ID)
+        draft_id = state.get(keys.DRAFT_ID)
         if not draft_id:
             return
         spec = self.store.load(draft_id)
@@ -197,6 +197,6 @@ class Conversations:
                 ],
                 "overlays": [o.text for o in spec.overlays],
                 "audio": [Path(a.source_path).name for a in spec.audio],
-                "saved_path": state.get(agents.SAVED_PATH),
+                "saved_path": state.get(keys.SAVED_PATH),
             },
         )

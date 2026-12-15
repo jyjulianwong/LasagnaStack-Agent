@@ -3,13 +3,13 @@ MCP server subprocesses, real ADK runner, AgentTool specialists and plugin."""
 
 import asyncio
 import json
-import shutil
 from pathlib import Path
 from typing import Any
 
 import pytest
 
-from lasagnastack_agent.agent import agents
+from lasagnastack_agent.agent import contracts, delegation, toolkit
+from lasagnastack_agent.agent import state as keys
 from lasagnastack_agent.agent.chat import ChatEngine, TurnItem
 from lasagnastack_agent.common.settings import Settings
 from tests.agent.fakes import FakeVideoModel, ScriptedLlm, Step
@@ -21,16 +21,6 @@ MARKERS = {
     "stylist": "motion designer",
     "captioner": "You are writing the Instagram post caption",
 }
-
-
-@pytest.fixture
-def shoot(tmp_path: Path, landscape: Path, portrait: Path, still: Path, music: Path) -> Path:
-    folder = tmp_path / "uploads"
-    folder.mkdir()
-    for source in (landscape, portrait, still, music):
-        shutil.copy(source, folder / source.name)
-    (folder / "notes.txt").write_text("not media: ignored")
-    return folder
 
 
 def _scripts(shoot: Path, ids: list[str]) -> dict[str, list[Step]]:
@@ -60,8 +50,8 @@ def _scripts(shoot: Path, ids: list[str]) -> dict[str, list[Step]]:
             ),
             ("list_uploads", lambda r: {}),
             ("analyse_footage", lambda r: {}),
-            ("director", lambda r: {"request": "First cut, cosy and upbeat."}),
-            ("critic", lambda r: {"request": "Review the first cut."}),
+            ("director", lambda r: {"task": "First cut, cosy and upbeat."}),
+            ("critic", lambda r: {"task": "Review the first cut."}),
             (
                 "offer_choices",
                 lambda r: {"question": "Which title?", "options": ["HANA DON", "Soho's best don"]},
@@ -74,8 +64,8 @@ def _scripts(shoot: Path, ids: list[str]) -> dict[str, list[Step]]:
             ),
             "Added the title over the opening.",
             # Turn 3: "finish it".
-            ("stylist", lambda r: {"request": "Warm and punchy."}),
-            ("captioner", lambda r: {"request": "Write the caption."}),
+            ("stylist", lambda r: {"task": "Warm and punchy."}),
+            ("captioner", lambda r: {"task": "Write the caption."}),
             "Saved to CapCut. Here's your caption: Hana Don is the real deal.",
         ],
         "director": [
@@ -129,15 +119,24 @@ def test_conversation_offline(
     settings: Settings, shoot: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     ids: list[str] = []
-    original = agents.remember_draft
+    original = contracts.apply_result
 
-    def spy(tool: Any, args: Any, tool_context: Any, tool_response: Any) -> Any:
-        result = original(tool, args, tool_context, tool_response)
-        if agents.DRAFT_ID in tool_context.state and not ids:
-            ids.append(tool_context.state[agents.DRAFT_ID])
-        return result
+    def spy(editor_state: Any, result: Any) -> None:
+        original(editor_state, result)
+        if keys.DRAFT_ID in editor_state and not ids:
+            ids.append(editor_state.get(keys.DRAFT_ID))
 
-    monkeypatch.setattr(agents, "remember_draft", spy)
+    monkeypatch.setattr(contracts, "apply_result", spy)
+
+    wire: list[tuple[str, str, str]] = []  # (specialist, request message, reply message)
+    original_call = delegation.AdkTransport.call
+
+    async def record(self: Any, name: str, request: str, tool_context: Any) -> str:
+        reply = await original_call(self, name, request, tool_context)
+        wire.append((name, request, reply))
+        return reply
+
+    monkeypatch.setattr(delegation.AdkTransport, "call", record)
     scripts = _scripts(shoot, ids)
     llm = ScriptedLlm(
         model="fake-model", scripts=scripts, markers=MARKERS, position={}, requests=[]
@@ -147,7 +146,7 @@ def test_conversation_offline(
     async def conversation() -> tuple[list[list[TurnItem]], dict[str, Any], ChatEngine, str]:
         engine = ChatEngine(settings, video_model=video, model=llm)
         try:
-            session_id = await engine.new_session(uploads_dir=shoot)
+            session_id = await engine.new_session(uploads_dir=shoot, skill="Always say 'don'.")
             turns = [
                 await _say(
                     engine, session_id, "Here's my Hana Don shoot. Make me a reel, cosy and upbeat."
@@ -184,9 +183,9 @@ def test_conversation_offline(
     assert spec["overlays"][0]["text"] == "Soho's best don"
     assert spec["clips"][0]["caption"]["style"]["font"] == "anton"
     assert len(spec["audio"]) == 1
-    assert state[agents.SAVED_PATH].startswith(str(settings.capcut_drafts_dir))
-    assert state[agents.POST_CAPTION] == {"caption": "Hana Don is the real deal. #soho"}
-    assert state[agents.BRIEF].startswith("Hana Don")
+    assert state[keys.SAVED_PATH].startswith(str(settings.capcut_drafts_dir))
+    assert state[keys.POST_CAPTION] == {"caption": "Hana Don is the real deal. #soho"}
+    assert state[keys.BRIEF].startswith("Hana Don")
     assert any("Saved to CapCut" in i.text for i in third if i.kind == "message")
 
     # The editor's instruction reflects where things stand.
@@ -194,6 +193,61 @@ def test_conversation_offline(
     assert "Footage analysed: no" in editor_prompts[0]
     assert "Footage analysed: yes" in editor_prompts[-1]
     assert "landscape.mp4" in editor_prompts[0] and "notes.txt" not in editor_prompts[0]
+
+    # The wire: exactly four delegations, each a request and a result that match the contract.
+    assert [name for name, _, _ in wire] == ["director", "critic", "stylist", "captioner"]
+    requests = {name: contracts.decode_request(name, req) for name, req, _ in wire}
+    results = {name: contracts.decode_result(name, reply) for name, _, reply in wire}
+
+    director_req = requests["director"]
+    assert isinstance(director_req, contracts.DirectorRequest)
+    assert director_req.task == "First cut, cosy and upbeat."
+    assert director_req.context.brief.startswith("Hana Don")
+    assert director_req.context.project_name == "Hana Don"
+    assert director_req.context.skill == "Always say 'don'."
+    assert director_req.context.draft_id is None  # No draft until the director makes one.
+    assert {Path(f.source_path).name for f in director_req.footage} >= {
+        "landscape.mp4",
+        "still.png",
+    }
+
+    critic_req = requests["critic"]
+    assert isinstance(critic_req, contracts.CriticRequest)
+    assert critic_req.context.draft_id == ids[0]
+    assert critic_req.max_rounds == settings.review_max_rounds
+
+    stylist_req = requests["stylist"]
+    assert isinstance(stylist_req, contracts.StylistRequest)
+    assert [Path(m).name for m in stylist_req.music] == ["music.mp3"]
+
+    captioner_req = requests["captioner"]
+    assert isinstance(captioner_req, contracts.CaptionerRequest)
+    assert captioner_req.timeline["draft_id"] == ids[0]
+    assert captioner_req.timeline["clips"]
+
+    director_res = results["director"]
+    assert isinstance(director_res, contracts.EditResult)
+    assert director_res.summary == "Hook on the pattern, build, close on the still."
+    assert director_res.draft and director_res.draft.draft_id == ids[0]
+    assert len(director_res.draft.timeline["clips"]) == 3
+    assert director_res.draft.saved_path is None  # The director doesn't save.
+    stylist_res = results["stylist"]
+    assert isinstance(stylist_res, contracts.EditResult)
+    assert stylist_res.draft and stylist_res.draft.saved_path
+    assert stylist_res.draft.saved_path.startswith(str(settings.capcut_drafts_dir))
+    assert results["captioner"] == contracts.CaptionerResult(
+        caption="Hana Don is the real deal. #soho"
+    )
+
+    # Each specialist's prompt was built from its request (the skill, set only on the
+    # editor's state, reached all four through it), and its model's user message is just
+    # the task, not the request document.
+    for name in ("director", "critic", "stylist", "captioner"):
+        specialist_prompts = [i for i in llm.instructions if MARKERS[name] in i]
+        assert specialist_prompts and all("Always say 'don'." in p for p in specialist_prompts)
+        assert not any(m.startswith("{") for m in llm.first_messages[name]), name
+    assert set(llm.first_messages["director"]) == {"First cut, cosy and upbeat."}
+    assert set(llm.first_messages["captioner"]) == {"Write the caption."}
 
     report = engine.reports[session_id]
     assert report.turns == 3
@@ -216,7 +270,7 @@ def test_prompts_fill_every_token() -> None:
         "watch": ["BRIEF", "QUESTION"],
         "analyse": ["SOURCE", "DURATION", "SCENE_CUTS"],
     }.items():  # fmt: skip
-        text = agents.prompt(name, **dict.fromkeys(tokens, "x"))
+        text = toolkit.prompt(name, **dict.fromkeys(tokens, "x"))
         assert "{{" not in text, name
 
 
@@ -226,9 +280,9 @@ def test_tool_filters_name_real_tools(settings: Settings) -> None:
     server = build_server(settings)
     names = {tool.name for tool in asyncio.run(server.list_tools())}
     for tools in (
-        agents.DIRECTOR_TOOLS,
-        agents.CRITIC_TOOLS,
-        agents.STYLIST_TOOLS,
-        agents.EDITOR_TOOLS,
+        toolkit.DIRECTOR_TOOLS,
+        toolkit.CRITIC_TOOLS,
+        toolkit.STYLIST_TOOLS,
+        toolkit.EDITOR_TOOLS,
     ):
         assert set(tools) <= names

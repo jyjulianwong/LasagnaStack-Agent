@@ -28,11 +28,11 @@ Runs locally on the Mac that has CapCut Desktop; cloud deployment comes later.
                  │ A2UI actions          │ A2UI, preview
  ┌───────────────▼───────────────────────┴────────┐
  │ Server (FastAPI, lasagnastack-web)             │
- │ editor agent (ADK) ──AgentTool──▶ director,    │
- │                                   critic,      │
+ │ editor agent (ADK) ──contract──▶ director,     │
  │                                   stylist,     │
  │                                   captioner    │
- └───────────────┬────────────────────────────────┘
+ │                    ──contract──▶ critic ───────┼──▶ A2A server (own process,
+ └───────────────┬────────────────────────────────┘     started for you)
                  │ MCP (stdio)
  ┌───────────────▼────────────────────────────────┐
  │ CapCut MCP server: draft spec → preview/CapCut │──▶ CapCut Desktop drafts folder
@@ -42,7 +42,8 @@ Runs locally on the Mac that has CapCut Desktop; cloud deployment comes later.
 ### Who calls what
 
 The **editor** is the orchestrator: the only agent you talk to. It has its own tools, the
-four specialists as tools (`AgentTool`s), and a subset of the CapCut MCP tools. Each
+four specialists as delegation tools (a typed contract each, in-process or over A2A), and a
+subset of the CapCut MCP tools. Each
 specialist has its own, narrower subset. Full matrix in
 [ARCHITECTURE §2](ARCHITECTURE.md#2-the-editor-and-its-tools).
 
@@ -51,7 +52,7 @@ flowchart LR
     YOU([you]) <-->|chat| ED["editor<br/>(orchestrator)"]
     ED --> OWN["own tools<br/>set_brief · list_uploads · analyse_footage<br/>watch_video · offer_choices"]
     ED -->|"first cut / rework"| D[director]
-    ED -->|"review and fix"| C[critic]
+    ED -->|"review and fix<br/>(over A2A)"| C[critic]
     ED -->|"style, music, save"| S[stylist]
     ED -->|"post caption"| P[captioner]
     ED -->|"small edits, previews,<br/>saving, importing"| MCP[(CapCut MCP<br/>22 tools)]
@@ -121,7 +122,10 @@ house style for the conversation (see [Skills](#skills)).
 uv run lasagnastack-agent chat [./my_clips/]                     # the same conversation
 uv run lasagnastack-agent make ./my_clips/ --name "Hana Don"      # one shot, v1's input folder
 uv run lasagnastack-agent eval <agent draft> <hand-edited CapCut draft>
+uv run lasagnastack-agent serve-specialist critic                 # one specialist as an A2A server
 ```
+
+`serve-specialist` is covered under [Specialists and A2A](#specialists-and-a2a).
 
 `make` takes LasagnaStack v1's input folder (clips plus one brief `.txt`) and asks the
 editor to cut, review, style, save and caption without questions. Every conversation
@@ -133,6 +137,43 @@ cost per agent) and `events.jsonl`.
 ```bash
 claude mcp add lasagnastack-capcut -- uv --directory "$PWD" run lasagnastack-capcut-mcp
 ```
+
+## Specialists and A2A
+
+The editor never shares its state with the specialists. Each call is a typed request built
+from the editor's state and a typed result the editor applies back, defined in one module
+([`agent/contracts.py`](src/lasagnastack_agent/agent/contracts.py); see
+[ARCHITECTURE §2](ARCHITECTURE.md#the-editor-specialist-contract)). Because that is all
+that crosses, a specialist can run in the editor's process or behind an
+[A2A](https://a2a-protocol.org) server, with the same code either way.
+
+**By default the critic runs over A2A**, as its own process. `lasagnastack-web`,
+`lasagnastack-agent chat` and `make` start it for you on a free local port, wait until it
+answers, and stop it when they exit; there's nothing to run yourself. The director,
+stylist and captioner run in-process.
+
+| I want to | Set |
+|---|---|
+| The default (critic over A2A, started for me) | nothing (`LSA_MANAGED_SPECIALISTS=critic`) |
+| Everything in one process | `LSA_MANAGED_SPECIALISTS=` (empty) |
+| More specialists managed the same way | `LSA_MANAGED_SPECIALISTS=critic,stylist` |
+| Run a specialist myself (another terminal, or later another machine) | `uv run lasagnastack-agent serve-specialist critic --port 8302`, then `LSA_REMOTE_SPECIALISTS=critic=http://127.0.0.1:8302` |
+
+A specialist that is named in `LSA_REMOTE_SPECIALISTS` is yours: it isn't started or
+stopped for you. A managed specialist that fails to start is an error (with the child's log
+above it), never a silent fall back to in-process.
+
+What differs when a specialist is remote:
+
+- Its **cost and tokens are still counted**: they come back in its result and land in
+  `report.json`.
+- Its **live steps aren't shown**: the chat's step list says "Critic is reviewing the cut"
+  but not each render, watch and edit the critic did, since those happen in the other
+  process. (Use `LSA_MANAGED_SPECIALISTS=` while debugging a specialist.)
+- Drafts and media are **files on a disk both sides share**, so both processes run on the
+  same machine today.
+- Each call starts a fresh session on the specialist's side; it has no memory of earlier
+  calls beyond what the request and the draft say.
 
 ## CapCut MCP server
 
@@ -204,6 +245,8 @@ mirrored in `.env.example`.
 | `LSA_GEMINI_API_KEY` / `LSA_OPENROUTER_API_KEY` | (each needed when a configured model uses that provider) |
 | `LSA_REVIEW_MAX_ROUNDS` | `3` render-watch-fix rounds per critic call |
 | `LSA_ANALYSE_MAX_WORKERS` | `4` clips analysed at once |
+| `LSA_MANAGED_SPECIALISTS` | `critic`: specialists the app starts itself as A2A servers and stops on exit; empty = all in-process ([Specialists and A2A](#specialists-and-a2a)) |
+| `LSA_REMOTE_SPECIALISTS` | empty; `critic=http://127.0.0.1:8302,...` for specialists you run yourself and the editor calls over A2A |
 | `LSA_DATA_ROOT_DIR` | `~/LasagnaStack-Agent/Data` (drafts, conversations, uploads, cache) |
 | `LSA_CAPCUT_DRAFTS_DIR` | `~/Movies/CapCut/User Data/Projects/com.lveditor.draft` |
 | `LSA_CAPCUT_APP_VERSION` | `8.5.0` |
@@ -224,6 +267,7 @@ mirrored in `.env.example`.
 
 The tests run whole conversations offline: a scripted LLM plays the editor and its
 specialists through the real ADK runner and MCP server, and a canned video model stands
-in for Gemini. Lint, format and `mypy --strict` run
+in for Gemini. The A2A path is tested over real HTTP (a critic behind a uvicorn A2A server),
+and the launcher by starting and stopping real child processes. Lint, format and `mypy --strict` run
 as pre-commit hooks; CI only scans for secrets. The repo isn't versioned;
 [`CHANGELOG.md`](CHANGELOG.md) entries are dated.

@@ -3,12 +3,14 @@
     lasagnastack-agent chat [./my_clips/] [--skill skill.md]
     lasagnastack-agent make ./my_clips/ [--skill skill.md] [--name "Hana Don"]
     lasagnastack-agent eval CANDIDATE REFERENCE
+    lasagnastack-agent serve-specialist {director,critic,stylist,captioner} [--port N]
 
 `chat` is the same conversation as the web app, in a terminal; the clips folder, if
 given, is what the editor sees as uploaded. `make` is one message to the same editor
 ("make, style and save the reel, don't ask me anything"), for LasagnaStack v1's input
 folder: the clips plus one brief .txt. `eval` compares two CapCut draft folders, or a
-draft spec JSON and a CapCut folder.
+draft spec JSON and a CapCut folder. `serve-specialist` runs one specialist as an A2A
+server (see a2a_server.py); point the editor at it with LSA_REMOTE_SPECIALISTS.
 """
 
 import argparse
@@ -17,9 +19,12 @@ import json
 import sys
 from pathlib import Path
 
-from lasagnastack_agent.agent import agents, footage, providers
+from lasagnastack_agent.agent import footage, providers
+from lasagnastack_agent.agent import state as keys
+from lasagnastack_agent.agent.a2a_server import DEFAULT_PORTS
 from lasagnastack_agent.agent.chat import ChatEngine
 from lasagnastack_agent.agent.evals import score
+from lasagnastack_agent.agent.launcher import managed_specialists
 from lasagnastack_agent.capcut_mcp.importer import import_draft
 from lasagnastack_agent.capcut_mcp.models import DraftSpec
 from lasagnastack_agent.common.logging import configure_logging
@@ -98,8 +103,8 @@ async def _make(settings: Settings, clips_dir: Path, name: str, skill: str) -> i
         json.dumps(
             {
                 "session": str(engine.session_dir(session_id)),
-                "draft_id": state.get(agents.DRAFT_ID),
-                "saved_path": state.get(agents.SAVED_PATH),
+                "draft_id": state.get(keys.DRAFT_ID),
+                "saved_path": state.get(keys.SAVED_PATH),
                 "seconds": report.seconds,
                 "total_cost_usd": report.total_cost_usd,
             },
@@ -107,7 +112,7 @@ async def _make(settings: Settings, clips_dir: Path, name: str, skill: str) -> i
         ),
         file=sys.stderr,
     )
-    return 0 if state.get(agents.SAVED_PATH) else 1
+    return 0 if state.get(keys.SAVED_PATH) else 1
 
 
 def main(argv: list[str] | None = None) -> int:
@@ -123,6 +128,10 @@ def main(argv: list[str] | None = None) -> int:
     evaluate = commands.add_parser("eval", help="Score a draft against a hand-edited reference.")
     evaluate.add_argument("candidate", type=Path)
     evaluate.add_argument("reference", type=Path)
+    serve = commands.add_parser("serve-specialist", help="Run one specialist as an A2A server.")
+    serve.add_argument("name", choices=sorted(DEFAULT_PORTS))
+    serve.add_argument("--host", default="127.0.0.1")
+    serve.add_argument("--port", type=int, help="Default: 8301-8304 by specialist.")
     args = parser.parse_args(argv)
 
     settings = get_settings()
@@ -138,13 +147,19 @@ def main(argv: list[str] | None = None) -> int:
         parser.error(str(exc))
     if missing:
         parser.error(f"set {' and '.join(missing)} (in .env) for the configured models first")
+    if args.command == "serve-specialist":
+        from lasagnastack_agent.agent.a2a_server import serve as serve_specialist
+
+        serve_specialist(args.name, settings, args.host, args.port or DEFAULT_PORTS[args.name])
+        return 0
     skill = args.skill.read_text(encoding="utf-8") if args.skill else ""
     clips = args.clips_dir.expanduser().resolve() if args.clips_dir else None
-    if args.command == "chat":
-        asyncio.run(_chat(settings, clips, skill))
-        return 0
-    assert clips is not None
-    return asyncio.run(_make(settings, clips, args.name, skill))
+    with managed_specialists(settings) as effective:
+        if args.command == "chat":
+            asyncio.run(_chat(effective, clips, skill))
+            return 0
+        assert clips is not None
+        return asyncio.run(_make(effective, clips, args.name, skill))
 
 
 if __name__ == "__main__":
