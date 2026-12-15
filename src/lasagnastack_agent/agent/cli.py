@@ -17,7 +17,7 @@ import json
 import sys
 from pathlib import Path
 
-from lasagnastack_agent.agent import agents, footage
+from lasagnastack_agent.agent import agents, footage, providers
 from lasagnastack_agent.agent.chat import ChatEngine
 from lasagnastack_agent.agent.evals import score
 from lasagnastack_agent.capcut_mcp.importer import import_draft
@@ -131,8 +131,13 @@ def main(argv: list[str] | None = None) -> int:
     if args.command == "eval":
         print(score(_load(args.candidate), _load(args.reference)).model_dump_json(indent=2))
         return 0
-    if not settings.gemini_api_key:
-        parser.error("set LSA_GEMINI_API_KEY (in .env) first")
+    try:
+        providers.check_video_model(settings)
+        missing = providers.missing_keys(settings)
+    except ValueError as exc:
+        parser.error(str(exc))
+    if missing:
+        parser.error(f"set {' and '.join(missing)} (in .env) for the configured models first")
     skill = args.skill.read_text(encoding="utf-8") if args.skill else ""
     clips = args.clips_dir.expanduser().resolve() if args.clips_dir else None
     if args.command == "chat":

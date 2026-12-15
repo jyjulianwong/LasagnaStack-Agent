@@ -158,6 +158,38 @@ A follow-up like "slow the second clip down" is usually one `update_clip` by the
 itself; "finish it" is `stylist` then `captioner`. The order isn't fixed: it's the
 editor's judgement each turn, guided by `editor.md`.
 
+### Model providers
+
+`agent/providers.py` maps `LSA_AGENT_MODEL` / `LSA_VIDEO_MODEL` (`<provider>/<model id>`)
+to what ADK runs, so the agents don't know or care which provider they're on.
+
+```mermaid
+flowchart LR
+    SET["LSA_AGENT_MODEL<br/>e.g. openrouter/anthropic/claude-sonnet-4.5"] --> PARSE["providers.parse()"]
+    PARSE -->|gemini/...| GEM["model name string<br/>(ADK's native Gemini; key via GOOGLE_API_KEY)"]
+    PARSE -->|openrouter/...| LITE["LiteLlm('openrouter/...', api_key=LSA_OPENROUTER_API_KEY)"]
+    GEM & LITE --> AGENTS["editor + director, critic, stylist, captioner"]
+    VSET["LSA_VIDEO_MODEL"] --> CHECK{"provider.video?"}
+    CHECK -->|yes: gemini| VM["GeminiVideoModel<br/>(footage analysis, watch_video)"]
+    CHECK -->|no| ERR(["startup error"])
+```
+
+Each `Provider` entry declares: its prefix, the `Settings` field with its key, how to
+build the ADK model (a Gemini name, or a `LiteLlm`), whether it can watch video, and
+optional prices. To add a provider LiteLLM supports:
+
+1. Add `"<name>": Provider("<name>", api_key_setting="<name>_api_key", build=_litellm("<name>"))`
+   to `PROVIDERS`.
+2. Add `<name>_api_key: str = ""` to `Settings` and `LSA_<NAME>_API_KEY=` to `.env.example`.
+
+Key checks (`missing_keys`), environment setup and cost estimates then work for it
+unchanged. Video stays Gemini-only until another provider's video input is wired into
+`video_model.py` (a new `VideoModel` implementation and `video=True`).
+
+The tests run the editor on `openrouter/...` through `LiteLlm` with a fake LiteLLM
+client, streaming and not: tool schemas, tool calls through MCP, and the key reaching
+the provider are all covered.
+
 ### Code
 
 | Piece | File |
@@ -165,6 +197,7 @@ editor's judgement each turn, guided by `editor.md`.
 | Editor, specialists, function tools, tool filters, `remember_draft` | `agent/agents.py` |
 | Conversations: turns, streaming, activity/usage plugin, reports | `agent/chat.py` |
 | Footage prep (deterministic, inside `analyse_footage`) | `agent/footage.py` |
+| Model providers: `<provider>/<model>` strings, keys, ADK model objects, pricing | `agent/providers.py` |
 | Video model (footage analysis, `watch_video`) | `agent/video_model.py` |
 | Prompts: `editor.md`, specialists, `analyse.md`, `watch.md` | `agent/prompts/` |
 | Structural evals against hand-edited drafts | `agent/evals.py` |

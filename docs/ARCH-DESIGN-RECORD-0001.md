@@ -10,7 +10,7 @@ exists. Started from the viability research in December 2026.
 | Orchestration | Google ADK 2.16: one conversational `LlmAgent` + `AgentTool` specialists | |
 | Editor tools | In-house CapCut MCP server | CapCut's draft format is private |
 | UI | Chat + live preview, React; A2UI v1.0 cards via `@a2ui/react` 0.17, over SSE | |
-| Models | Gemini (`LSA_AGENT_MODEL`, `LSA_VIDEO_MODEL`) | Video understanding needs Gemini |
+| Models | Any provider for the agents (Gemini native; OpenRouter and others via LiteLLM); Gemini for video | `agent/providers.py` |
 
 ## What "agentic" means here
 

@@ -37,13 +37,19 @@ class Settings(BaseSettings):
     media_root_dirs: str = ""
 
     # Agents only (src/lasagnastack_agent/agent/).
-    # Gemini Developer API key (aistudio.google.com/apikey). Exported as GOOGLE_API_KEY
-    # for ADK when that isn't already set.
+    # Models are "<provider>/<model id>" (agent/providers.py lists the providers); a bare
+    # name means Gemini. agent_model runs every LLM agent (editor and specialists);
+    # video_model watches video (footage analysis, watch_video) and must be a provider
+    # that takes video input (Gemini).
+    agent_model: str = "gemini/gemini-2.5-flash"
+    video_model: str = "gemini/gemini-2.5-flash"
+    # One key per provider, named "<provider>_api_key"; only the ones the models above
+    # use are required.
+    # Gemini Developer API (aistudio.google.com/apikey). Exported as GOOGLE_API_KEY for
+    # ADK when that isn't already set.
     gemini_api_key: str = ""
-    # The model every LLM agent runs on, and the one that watches video (footage
-    # analysis and preview review). Both must accept video for the latter.
-    agent_model: str = "gemini-2.5-flash"
-    video_model: str = "gemini-2.5-flash"
+    # OpenRouter (openrouter.ai/settings/keys), used through LiteLLM.
+    openrouter_api_key: str = ""
     # Review rounds (render, watch, fix) before the cut ships as-is.
     review_max_rounds: int = 3
     # Footage analysis calls in flight at once.

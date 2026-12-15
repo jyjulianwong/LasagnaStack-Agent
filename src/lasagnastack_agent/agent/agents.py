@@ -38,7 +38,7 @@ from google.adk.tools.mcp_tool.mcp_session_manager import StdioConnectionParams
 from google.adk.tools.tool_context import ToolContext
 from mcp import StdioServerParameters
 
-from lasagnastack_agent.agent import footage
+from lasagnastack_agent.agent import footage, providers
 from lasagnastack_agent.agent.models import ClipInventory, PostCaption, PreviewReview
 from lasagnastack_agent.agent.video_model import VideoModel
 from lasagnastack_agent.capcut_mcp.media import AUDIO_EXTENSIONS, VIDEO_EXTENSIONS, probe
@@ -179,7 +179,7 @@ def build_editor(
     video_model: VideoModel,
     model: str | BaseLlm | None = None,
 ) -> LlmAgent:
-    llm = model if model is not None else settings.agent_model
+    llm = model if model is not None else providers.build(settings.agent_model, settings)
 
     def context(state: Any) -> dict[str, str]:
         return {

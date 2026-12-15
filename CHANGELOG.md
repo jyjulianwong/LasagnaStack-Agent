@@ -2,6 +2,21 @@
 
 The repo isn't versioned; entries are dated.
 
+## 2026-12-15: OpenRouter models, and a provider registry
+
+The agents can run on any OpenRouter model, through ADK's `LiteLlm` (new dependency:
+`litellm`). Model settings are now `<provider>/<model id>`: `LSA_AGENT_MODEL=
+openrouter/anthropic/claude-sonnet-4.5` with `LSA_OPENROUTER_API_KEY`; bare Gemini names
+still work, and the defaults are now written `gemini/gemini-2.5-flash`. Watching video
+(`LSA_VIDEO_MODEL`) stays Gemini-only; a non-video provider there is a startup error.
+
+`agent/providers.py` is the single place that knows about providers: model strings,
+which key each needs (checked at CLI and server startup, replacing the Gemini-only
+checks), how to build the ADK model, and prices (Gemini's table, then LiteLLM's).
+Adding another LiteLLM provider is one registry entry plus a key setting. Tested
+offline with the editor on `openrouter/...` through `LiteLlm` and a fake LiteLLM
+client, streaming and not.
+
 ## 2026-12-15: design notes renamed
 
 `docs/DESIGN-NOTES.md` → `docs/ARCH-DESIGN-RECORD-0001.md` (its title now matches). Links

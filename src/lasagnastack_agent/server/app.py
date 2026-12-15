@@ -30,6 +30,7 @@ from fastapi.responses import FileResponse, StreamingResponse
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, Field
 
+from lasagnastack_agent.agent import providers
 from lasagnastack_agent.agent.chat import ChatEngine
 from lasagnastack_agent.capcut_mcp.media import kind_of
 from lasagnastack_agent.common.logging import configure_logging
@@ -63,8 +64,10 @@ def create_app(settings: Settings, engine: ChatEngine | None = None) -> FastAPI:
         yield
         await conversations.engine.close()
 
-    if engine is None and not settings.gemini_api_key:
-        logger.warning("LSA_GEMINI_API_KEY is not set: the editor can't reply until it is")
+    # Keys the configured models need; with an injected engine (tests) there are none.
+    missing = [] if engine is not None else providers.missing_keys(settings)
+    if missing:
+        logger.warning(f"{' and '.join(missing)} not set: the editor can't reply until they are")
     conversations = Conversations(engine or ChatEngine(settings))
     app = FastAPI(title="LasagnaStack Agent", lifespan=lifespan)
     app.state.conversations = conversations
@@ -121,8 +124,8 @@ def create_app(settings: Settings, engine: ChatEngine | None = None) -> FastAPI:
     @app.post("/api/sessions/{session_id}/messages")
     async def message(session_id: str, body: UserMessage) -> dict[str, bool]:
         known(session_id)
-        if engine is None and not settings.gemini_api_key:
-            raise HTTPException(400, "Set LSA_GEMINI_API_KEY in .env and restart the server.")
+        if missing:
+            raise HTTPException(400, f"Set {' and '.join(missing)} in .env and restart the server.")
         try:
             conversations.send(session_id, body.text.strip())
         except RuntimeError as exc:

@@ -69,11 +69,37 @@ flowchart LR
 brew install ffmpeg node
 uv sync --all-extras --all-groups
 uv run pre-commit install
-cp .env.example .env              # then set LSA_GEMINI_API_KEY
+cp .env.example .env              # then set LSA_GEMINI_API_KEY (and see "Models")
 (cd client && npm install && npm run build)
 ```
 
 Get a Gemini key at [aistudio.google.com/apikey](https://aistudio.google.com/apikey).
+
+## Models
+
+Models are `<provider>/<model id>`:
+
+| Provider | Model string | Key | Notes |
+|---|---|---|---|
+| Gemini | `gemini/gemini-2.5-flash` (or bare `gemini-2.5-flash`) | `LSA_GEMINI_API_KEY` | Native in ADK. The only provider that can watch video |
+| OpenRouter | `openrouter/<vendor>/<model>`, e.g. `openrouter/anthropic/claude-sonnet-4.5` | `LSA_OPENROUTER_API_KEY` | Through LiteLLM (ADK's `LiteLlm`) |
+
+- `LSA_AGENT_MODEL` runs the editor and every specialist. Any provider.
+- `LSA_VIDEO_MODEL` watches video (footage analysis, `watch_video`). Must be `gemini/...`.
+
+So running the agents on Claude via OpenRouter still needs a Gemini key for the video:
+
+```bash
+LSA_AGENT_MODEL=openrouter/anthropic/claude-sonnet-4.5
+LSA_OPENROUTER_API_KEY=sk-or-...
+LSA_VIDEO_MODEL=gemini/gemini-2.5-flash
+LSA_GEMINI_API_KEY=...
+```
+
+The CLI and server check at startup that each configured model's key is set. Cost
+estimates in `report.json` use Gemini's prices, and LiteLLM's price table for other
+providers (0 when a model isn't in it). Adding another provider that LiteLLM supports is
+one entry in `agent/providers.py` and a key setting ([ARCHITECTURE §2](ARCHITECTURE.md#model-providers)).
 
 ## Use it
 
@@ -174,8 +200,8 @@ mirrored in `.env.example`.
 
 | Variable | Default |
 |---|---|
-| `LSA_GEMINI_API_KEY` | (required for agent runs) |
-| `LSA_AGENT_MODEL` / `LSA_VIDEO_MODEL` | `gemini-2.5-flash` |
+| `LSA_AGENT_MODEL` / `LSA_VIDEO_MODEL` | `gemini/gemini-2.5-flash` (see [Models](#models)) |
+| `LSA_GEMINI_API_KEY` / `LSA_OPENROUTER_API_KEY` | (each needed when a configured model uses that provider) |
 | `LSA_REVIEW_MAX_ROUNDS` | `3` render-watch-fix rounds per critic call |
 | `LSA_ANALYSE_MAX_WORKERS` | `4` clips analysed at once |
 | `LSA_DATA_ROOT_DIR` | `~/LasagnaStack-Agent/Data` (drafts, conversations, uploads, cache) |

@@ -18,7 +18,6 @@ import asyncio
 import contextvars
 import json
 import logging
-import os
 from collections.abc import AsyncIterator, Callable
 from pathlib import Path
 from typing import Any
@@ -41,7 +40,7 @@ from google.adk.tools.tool_context import ToolContext
 from google.genai import types
 from pydantic import BaseModel, Field
 
-from lasagnastack_agent.agent import agents
+from lasagnastack_agent.agent import agents, providers
 from lasagnastack_agent.agent.video_model import GeminiVideoModel, VideoModel
 from lasagnastack_agent.common.settings import Settings
 
@@ -49,13 +48,6 @@ logger = logging.getLogger(__name__)
 
 APP_NAME = "lasagnastack_agent"
 USER = "local"
-
-# USD per million tokens: (input, output, thinking). Unknown models report 0.
-PRICING: dict[str, tuple[float, float, float]] = {
-    "gemini-2.5-pro": (1.25, 10.00, 10.00),
-    "gemini-2.5-flash-lite": (0.10, 0.40, 0.40),
-    "gemini-2.5-flash": (0.30, 2.50, 2.50),
-}
 
 # How tool calls read in the chat.
 LABELS = {
@@ -103,13 +95,6 @@ class SessionReport(BaseModel):
     # all of them; exact when there's one (the CLI).
     video_calls: AgentUsage = Field(default_factory=AgentUsage)
     total_cost_usd: float = 0.0
-
-
-def cost(model: str, input_tokens: int, output_tokens: int, thinking_tokens: int) -> float:
-    price = next((p for name, p in PRICING.items() if model.endswith(name)), (0.0, 0.0, 0.0))
-    return (
-        input_tokens * price[0] + output_tokens * price[1] + thinking_tokens * price[2]
-    ) / 1_000_000
 
 
 def activity_label(agent: str, tool: str) -> str:
@@ -167,7 +152,10 @@ class TurnPlugin(BasePlugin):
         entry.output_tokens += meta.candidates_token_count or 0
         entry.thinking_tokens += meta.thoughts_token_count or 0
         entry.cost_usd = round(
-            cost(self.model_name, entry.input_tokens, entry.output_tokens, entry.thinking_tokens), 6
+            providers.cost(
+                self.model_name, entry.input_tokens, entry.output_tokens, entry.thinking_tokens
+            ),
+            6,
         )
         return None
 
@@ -180,12 +168,13 @@ class ChatEngine:
         model: str | BaseLlm | None = None,
         streaming: bool = True,
     ) -> None:
-        if settings.gemini_api_key and not os.environ.get("GOOGLE_API_KEY"):
-            os.environ["GOOGLE_API_KEY"] = settings.gemini_api_key
+        providers.configure_environment(settings)
         self.settings = settings
-        self.video_model = video_model or GeminiVideoModel(
-            settings.video_model, settings.gemini_api_key
-        )
+        if video_model is None:
+            providers.check_video_model(settings)
+            ref = providers.parse(settings.video_model)
+            video_model = GeminiVideoModel(ref.model_id, ref.provider.api_key(settings))
+        self.video_model = video_model
         self.model_name = (
             settings.agent_model if model is None or isinstance(model, str) else model.model
         )
@@ -324,7 +313,7 @@ class ChatEngine:
                 output_tokens=vu.output_tokens,
                 thinking_tokens=vu.thinking_tokens,
                 cost_usd=round(
-                    cost(
+                    providers.cost(
                         self.settings.video_model,
                         vu.input_tokens,
                         vu.output_tokens,
