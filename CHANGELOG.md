@@ -2,6 +2,31 @@
 
 The repo isn't versioned; entries are dated.
 
+## 2026-12-15: a chat interface; the editor is one conversational agent
+
+Deviates from the previous entry's design, at the owner's request: the UI must be a
+full chat where you can say anything, as with any AI assistant, with the preview beside
+it. A fixed workflow with one approval card couldn't do that.
+
+- **Agents**: the ADK `Workflow` (footage → director → critic loop → approval →
+  stylist → captioner) is replaced by one conversational **editor** `LlmAgent` with its
+  own tools (brief, uploads, footage analysis, `watch_video`, `offer_choices`, the
+  CapCut MCP tools) and the director, critic, stylist and captioner as `AgentTool`s it
+  calls when it judges a job needs one. `agent/chat.py` (`ChatEngine`) runs turns with
+  streaming; an ADK plugin reports every tool call live, including inside specialists,
+  and counts tokens per agent. Removed: `agent/run.py`, `agent/approval.py`, the
+  `review_gate`/approval nodes, `--review`.
+- **CLI**: new `lasagnastack-agent chat`; `make` is now one message to the same editor.
+- **Web**: conversations with transcript replay (`web/conversations.py`); uploads,
+  messages, A2UI actions and the preview over HTTP + SSE. The only A2UI surface is now
+  the editor's choice card. Removed: `web/runs.py`, the progress/review/result surfaces.
+- **Frontend**: chat on the left (streamed Markdown replies, attachments with live clip
+  tiles, folded activity per turn, inline A2UI cards), the current cut on the right
+  (9:16 phone-frame preview re-rendered after each turn that changes the draft, a
+  proportional timeline, clip list, CapCut status); account skill dialog; new chat;
+  narrow screens toggle between chat and preview. Playwright covers attach → ask →
+  choose → edit → reload → new chat.
+
 ## 2026-12-14 (later): agents, preview, human review, web app
 
 **CapCut MCP server** (22 tools, was 15): `render_preview` renders the draft to a small

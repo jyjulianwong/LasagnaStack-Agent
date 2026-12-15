@@ -35,9 +35,17 @@ class Usage(BaseModel):
 class GeminiVideoModel:
     def __init__(self, model: str, api_key: str, client: Any | None = None) -> None:
         self.model = model
-        self.client = client if client is not None else genai.Client(api_key=api_key or None)
+        self.api_key = api_key
+        self._client = client
         self.usage = Usage()
         self._lock = threading.Lock()
+
+    @property
+    def client(self) -> Any:
+        """Created on first use, so a server can start (and say what's missing) without a key."""
+        if self._client is None:
+            self._client = genai.Client(api_key=self.api_key or None)
+        return self._client
 
     def generate[T: BaseModel](self, video: Path, prompt: str, schema: type[T]) -> T:
         uploaded = self._upload(video)

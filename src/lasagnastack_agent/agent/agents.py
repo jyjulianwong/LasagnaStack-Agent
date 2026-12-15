@@ -1,26 +1,20 @@
-"""The agent graph: LasagnaStack's pipeline, rebuilt as agents that edit through tools.
+"""The editor: one conversational agent, with specialists it can call as tools.
 
-An ADK `Workflow` (the graph engine that replaces the deprecated Sequential/Loop agents):
+    editor (LlmAgent: the one you chat with)
+    ├── own tools      set_brief, list_uploads, analyse_footage, watch_video,
+    │                  offer_choices, and the CapCut MCP tools (small edits it
+    │                  makes itself: "slow the hook", "swap clips 2 and 3")
+    └── specialists    AgentTools, each an LlmAgent with its own CapCut MCP tools:
+        ├── director   builds a cut from the analysed footage and brief
+        ├── critic     renders, watches and fixes the cut, a few rounds
+        ├── stylist    fonts, colours, animations, transitions, music; saves
+        └── captioner  the Instagram post caption
 
-    START → footage → director → critic → review_gate ─"again"→ critic
-                                                      └"done"──→ approval ─"revise"→ critic
-                                                                          └"approved"→ stylist → captioner
-
-    footage      function node, no LLM: ingest + analyse (footage.py)
-    director     LlmAgent + CapCut MCP: builds the first cut in a real draft
-    critic       LlmAgent + CapCut MCP + watch_preview: renders, watches, fixes
-    review_gate  function node: back to the critic until it approves or
-                 LSA_REVIEW_MAX_ROUNDS is reached
-    approval     function node: a human approves the cut, or sends notes back to
-                 the critic (approval.py); skipped when no one is asked
-    stylist      LlmAgent + CapCut MCP: fonts, colours, animations, transitions,
-                 music; saves the draft into CapCut
-    captioner    LlmAgent, structured output: the Instagram post caption
-
-The order is fixed (it's the order an editor works in), but every step decides for
-itself what to do with its tools: which clips, how many edits, when it's good enough.
-That is the difference from v1, where each stage returned one JSON blob for code to
-apply. The critic now watches a rendered preview instead of only reading JSON.
+You talk to the editor like any assistant. It decides what to do: ask about the
+brief, analyse new footage, hand a full first cut to the director, make a requested
+change itself, get the critic to tighten things, or style and save when you're happy.
+A specialist sees the editor's session state (brief, footage, draft id) and writes
+back to it, so the draft carries through the conversation.
 
 Instructions are callables, not strings: ADK treats `{name}` in a string instruction
 as a state placeholder, and the prompts embed JSON.
@@ -35,38 +29,30 @@ from pathlib import Path
 from typing import Any
 
 from google.adk.agents import LlmAgent
-from google.adk.agents.context import Context
 from google.adk.agents.readonly_context import ReadonlyContext
-from google.adk.models import BaseLlm
+from google.adk.models.base_llm import BaseLlm
+from google.adk.tools.agent_tool import AgentTool
 from google.adk.tools.base_tool import BaseTool
 from google.adk.tools.mcp_tool import McpToolset
 from google.adk.tools.mcp_tool.mcp_session_manager import StdioConnectionParams
 from google.adk.tools.tool_context import ToolContext
-from google.adk.workflow import START, Workflow
 from mcp import StdioServerParameters
 
 from lasagnastack_agent.agent import footage
-from lasagnastack_agent.agent.approval import ApprovalHook, ApprovalRequest
 from lasagnastack_agent.agent.models import ClipInventory, PostCaption, PreviewReview
 from lasagnastack_agent.agent.video_model import VideoModel
-from lasagnastack_agent.capcut_mcp import preview
-from lasagnastack_agent.capcut_mcp.store import DraftStore
+from lasagnastack_agent.capcut_mcp.media import AUDIO_EXTENSIONS, VIDEO_EXTENSIONS, probe
 from lasagnastack_agent.common.settings import Settings
 
-# Session state keys shared by the agents (and set up by run.py).
-CLIPS_DIR = "clips_dir"
-WORKSPACE = "workspace"
+# Session state keys.
+UPLOADS_DIR = "uploads_dir"  # Where this conversation's media lives.
+WORKSPACE = "workspace"  # Normalised clips etc. for this conversation.
 BRIEF = "brief_text"
 SKILL = "skill_text"
 DRAFT_NAME = "draft_name"
 FOOTAGE = "footage"
-MUSIC = "music"
 DRAFT_ID = "draft_id"
 DRAFT_SUMMARY = "draft_summary"
-REVIEW_ROUND = "review_round"
-REVIEW_APPROVED = "review_approved"
-PREVIOUS_ISSUES = "previous_issues"
-HUMAN_FEEDBACK = "human_feedback"
 POST_CAPTION = "post_caption"
 SAVED_PATH = "saved_path"
 
@@ -97,6 +83,18 @@ STYLIST_TOOLS = [
     "update_audio",
     "validate_draft",
     "save_draft",
+]
+# The editor's own CapCut tools. Not delete_draft: deleting stays a deliberate act
+# outside the chat.
+EDITOR_TOOLS = [
+    *DIRECTOR_TOOLS,
+    "render_preview",
+    "add_audio",
+    "update_audio",
+    "remove_audio",
+    "save_draft",
+    "list_drafts",
+    "import_capcut_draft",
 ]
 
 
@@ -172,195 +170,210 @@ def footage_json(inventories: list[ClipInventory]) -> str:
     )
 
 
-def build_workflow(
+def uploads(state: Any) -> list[Path]:
+    return footage.list_media(Path(state.get(UPLOADS_DIR) or "/nonexistent"))
+
+
+def build_editor(
     settings: Settings,
     video_model: VideoModel,
     model: str | BaseLlm | None = None,
-    approve: ApprovalHook | None = None,
-) -> Workflow:
+) -> LlmAgent:
     llm = model if model is not None else settings.agent_model
 
-    async def footage_node(ctx: Context) -> str:
-        """Ingest + analyse every file in the clips folder; inventories go into state."""
-        clips_dir, workspace = Path(ctx.state[CLIPS_DIR]), Path(ctx.state[WORKSPACE])
-        inventories = await asyncio.to_thread(footage.ingest, clips_dir, workspace)
-        inventories = await asyncio.to_thread(
-            footage.analyse,
-            inventories,
-            workspace,
-            video_model,
-            settings.video_model,
-            settings.analyse_max_workers,
-        )
-        (workspace / "inventories.json").write_text(
-            json.dumps([i.model_dump() for i in inventories], indent=2)
-        )
-        ctx.state[FOOTAGE] = footage_json(inventories)
-        ctx.state[MUSIC] = json.dumps(
-            [i.source_path for i in inventories if i.media_type == "audio"]
-        )
-        ctx.state[REVIEW_ROUND] = 0
-        ctx.state[REVIEW_APPROVED] = False
-        videos = sum(i.media_type == "video" for i in inventories)
-        segments = sum(len(i.analysis.segments) for i in inventories if i.analysis)
-        return (
-            f"Analysed {videos} clips into {segments} usable segments"
-            f" ({len(inventories) - videos} stills/audio files)."
-        )
-
-    footage_node.__name__ = "footage"
-
-    def review_gate(ctx: Context) -> None:
-        """Back to the critic until it approves, or the round cap ships the cut as-is."""
-        ctx.state[REVIEW_ROUND] = int(ctx.state.get(REVIEW_ROUND, 0)) + 1
-        done = (
-            ctx.state.get(REVIEW_APPROVED) or ctx.state[REVIEW_ROUND] >= settings.review_max_rounds
-        )
-        ctx.route = "done" if done else "again"
-
-    async def approval(ctx: Context) -> str:
-        """Ask a human to approve the cut, with a fresh preview to watch."""
-        if approve is None:
-            ctx.route = "approved"
-            return "No reviewer: cut approved automatically."
-        store = DraftStore(settings.data_root_dir)
-        spec = store.load(ctx.state[DRAFT_ID])
-        rendered = await asyncio.to_thread(
-            preview.render, spec, store.draft_dir(spec.id) / "preview"
-        )
-        spec.last_preview_path = rendered.path
-        store.save(spec)
-        decision = await approve(
-            ApprovalRequest(
-                draft_id=spec.id,
-                preview_path=rendered.path,
-                duration_s=round(spec.duration_s, 3),
-                clip_count=len(spec.clips),
-                review_rounds=int(ctx.state.get(REVIEW_ROUND, 0)),
-                issues_fixed=list(ctx.state.get(PREVIOUS_ISSUES) or []),
-                timeline=spec.summary(),
-            )
-        )
-        if decision.decision == "approve":
-            ctx.route = "approved"
-            return "Cut approved by the reviewer."
-        ctx.state[HUMAN_FEEDBACK] = decision.feedback or "Make it better."
-        ctx.state[REVIEW_APPROVED] = False
-        ctx.state[REVIEW_ROUND] = 0  # A fresh set of rounds to act on the notes.
-        ctx.route = "revise"
-        return f"Reviewer asked for changes: {decision.feedback}"
-
-    def common(ctx: ReadonlyContext) -> dict[str, str]:
+    def context(state: Any) -> dict[str, str]:
         return {
-            "SKILL": ctx.state.get(SKILL) or "(none)",
-            "BRIEF": ctx.state.get(BRIEF, ""),
-            "FOOTAGE": ctx.state.get(FOOTAGE, "[]"),
-            "DRAFT_ID": ctx.state.get(DRAFT_ID, "(not created yet)"),
+            "SKILL": state.get(SKILL) or "(none)",
+            "BRIEF": state.get(BRIEF) or "(not given yet)",
+            "FOOTAGE": state.get(FOOTAGE) or "[]",
+            "DRAFT_ID": state.get(DRAFT_ID) or "(no draft yet)",
+            "DRAFT_NAME": state.get(DRAFT_NAME) or "Reel",
+            "MAX_ROUNDS": str(settings.review_max_rounds),
         }
 
-    def director_instruction(ctx: ReadonlyContext) -> str:
-        return prompt("director", DRAFT_NAME=ctx.state.get(DRAFT_NAME, "Reel"), **common(ctx))
+    # --- the editor's own tools ---
 
-    def critic_instruction(ctx: ReadonlyContext) -> str:
-        issues = ctx.state.get(PREVIOUS_ISSUES) or []
-        previous = (
-            "\n".join(f"Round {n + 1}: {'; '.join(round_)}" for n, round_ in enumerate(issues))
-            or "None: this is the first review."
-        )
-        return prompt(
-            "critic",
-            ROUND=str(int(ctx.state.get(REVIEW_ROUND, 0)) + 1),
-            MAX_ROUNDS=str(settings.review_max_rounds),
-            PREVIOUS_ISSUES=previous,
-            HUMAN_FEEDBACK=ctx.state.get(HUMAN_FEEDBACK) or "None.",
-            **common(ctx),
-        )
-
-    def stylist_instruction(ctx: ReadonlyContext) -> str:
-        music = json.loads(ctx.state.get(MUSIC) or "[]")
-        listed = "\n".join(f"- {path}" for path in music) or "None: don't add any audio."
-        return prompt("stylist", MUSIC=listed, **common(ctx))
-
-    def captioner_instruction(ctx: ReadonlyContext) -> str:
-        edit = {
-            "timeline": json.loads(ctx.state.get(DRAFT_SUMMARY) or "{}"),
-            "footage": json.loads(ctx.state.get(FOOTAGE) or "[]"),
-        }
-        return prompt("captioner", EDIT=json.dumps(edit, separators=(",", ":")), **common(ctx))
-
-    async def watch_preview(preview_path: str, tool_context: ToolContext) -> dict[str, Any]:
-        """Watch a preview rendered by render_preview and report how the cut plays.
+    def set_brief(brief: str, project_name: str, tool_context: ToolContext) -> dict[str, Any]:
+        """Record the creator's brief and the project's name, for you and every specialist.
 
         Args:
-            preview_path: The `path` returned by render_preview.
+            brief: Everything known about the shoot and the edit wanted: the place, what was
+                ordered, scores, mood, must-haves. Rewrite it whole when it changes.
+            project_name: Short name shown in CapCut, e.g. "Hana Don".
         """
-        path = Path(preview_path).expanduser().resolve()
-        if not path.is_relative_to(settings.data_root_dir.resolve()) or not path.is_file():
-            return {"error": "pass the path returned by render_preview"}
+        tool_context.state[BRIEF] = brief
+        tool_context.state[DRAFT_NAME] = project_name
+        return {"saved": True}
+
+    def list_uploads(tool_context: ToolContext) -> list[dict[str, Any]]:
+        """List the media files the creator has uploaded to this conversation."""
+        files = []
+        for path in uploads(tool_context.state):
+            info = probe(path)
+            files.append(
+                {
+                    "path": str(path),
+                    "type": info.media_type,
+                    "duration_s": info.duration_s,
+                    "size": f"{info.width}x{info.height}" if info.width else None,
+                }
+            )
+        return files
+
+    async def analyse_footage(tool_context: ToolContext) -> dict[str, Any]:
+        """Analyse every uploaded file: usable segments per video, with shot type, scores and
+        crop safety. Needed before the director can cut. Re-run after new uploads (cached)."""
+        media = uploads(tool_context.state)
+        if not any(p.suffix.lower() in VIDEO_EXTENSIONS for p in media):
+            return {"error": "no video uploaded yet: ask the creator to attach their clips"}
+        workspace = Path(tool_context.state[WORKSPACE])
+
+        def run() -> list[ClipInventory]:
+            inventories = footage.ingest_paths(media, workspace)
+            return footage.analyse(
+                inventories,
+                workspace,
+                video_model,
+                settings.video_model,
+                settings.analyse_max_workers,
+                cache_dir=settings.data_root_dir / "cache",
+            )
+
+        inventories = await asyncio.to_thread(run)
+        tool_context.state[FOOTAGE] = footage_json(inventories)
+        return {
+            "files": [
+                {
+                    "path": i.source_path,
+                    "type": i.media_type,
+                    "duration_s": i.duration_s,
+                    "usability": i.analysis.overall_assessment.usability if i.analysis else None,
+                    "segments": [
+                        f"{s.start_s:.1f}-{s.end_s:.1f}s {s.shot_type}: {s.description} "
+                        f"(hook {s.hook_potential}/10, looks {s.aesthetic_score}/10)"
+                        for s in (i.analysis.segments if i.analysis else [])
+                    ],
+                }
+                for i in inventories
+            ]
+        }
+
+    async def watch_video(path: str, question: str, tool_context: ToolContext) -> dict[str, Any]:
+        """Watch a video and report on it: a preview from render_preview, or an uploaded clip.
+
+        Args:
+            path: The `path` from render_preview, or an uploaded file's path.
+            question: What to look for, e.g. "does the hook land?" or "how does it play?".
+        """
+        resolved = Path(path).expanduser().resolve()
+        allowed = [
+            settings.data_root_dir.resolve(),
+            *(p.parent for p in uploads(tool_context.state)),
+        ]
+        if not resolved.is_file() or not any(resolved.is_relative_to(a) for a in allowed):
+            return {"error": "pass a path from render_preview or list_uploads"}
         review = await asyncio.to_thread(
             video_model.generate,
-            path,
-            prompt("watch", BRIEF=tool_context.state.get(BRIEF, "")),
+            resolved,
+            prompt("watch", BRIEF=tool_context.state.get(BRIEF) or "(none)", QUESTION=question),
             PreviewReview,
         )
         return review.model_dump()
 
-    def record_review(
-        approved: bool, issues: list[str], tool_context: ToolContext
-    ) -> dict[str, Any]:
-        """Record this round's verdict. Call exactly once, as the last step of a round.
+    def offer_choices(question: str, options: list[str]) -> dict[str, Any]:
+        """Show the creator clickable options in the chat, e.g. three hook ideas. Then end your
+        turn: their pick arrives as their next message.
 
         Args:
-            approved: True if the draft passes every criterion (ends the review).
-            issues: One precise line per issue fixed this round; empty when approving.
+            question: One short line, e.g. "Which opening?".
+            options: 2-5 short, self-contained options.
         """
-        if issues:
-            tool_context.state[PREVIOUS_ISSUES] = [
-                *tool_context.state.get(PREVIOUS_ISSUES, []),
-                issues,
-            ]
-        tool_context.state[REVIEW_APPROVED] = approved  # Read by review_gate.
-        return {"recorded": True, "approved": approved}
+        return {"shown": True, "options": options[:5]}
+
+    # --- specialists ---
+
+    def music(state: Any) -> str:
+        found = [p for p in uploads(state) if p.suffix.lower() in AUDIO_EXTENSIONS]
+        return "\n".join(f"- {p}" for p in found) or "None uploaded: don't add any audio."
 
     director = LlmAgent(
         name="director",
         model=llm,
-        description="Builds the first cut of the reel in a CapCut draft.",
-        instruction=director_instruction,
+        description=(
+            "Builds a complete cut of the reel from the analysed footage and the brief, in a new "
+            "draft (or reworks the current one if asked). Put any specific wishes in the request."
+        ),
+        instruction=lambda ctx: prompt("director", **context(ctx.state)),
         tools=[capcut_toolset(settings, DIRECTOR_TOOLS)],
         after_tool_callback=remember_draft,
     )
     critic = LlmAgent(
         name="critic",
         model=llm,
-        description="Renders, watches and fixes the draft until it passes review.",
-        instruction=critic_instruction,
-        tools=[capcut_toolset(settings, CRITIC_TOOLS), watch_preview, record_review],
+        description=(
+            "Reviews the current draft by rendering and watching it, and fixes what it finds. "
+            "Put the creator's notes, if any, in the request: they come first."
+        ),
+        instruction=lambda ctx: prompt("critic", **context(ctx.state)),
+        tools=[capcut_toolset(settings, CRITIC_TOOLS), watch_video],
         after_tool_callback=remember_draft,
     )
     stylist = LlmAgent(
         name="stylist",
         model=llm,
-        description="Styles text and transitions, adds music, and saves into CapCut.",
-        instruction=stylist_instruction,
+        description=(
+            "Styles the cut (fonts, colours, text animations, transitions, music) and saves it "
+            "into CapCut. Put style wishes in the request."
+        ),
+        instruction=lambda ctx: prompt("stylist", MUSIC=music(ctx.state), **context(ctx.state)),
         tools=[capcut_toolset(settings, STYLIST_TOOLS)],
         after_tool_callback=remember_draft,
     )
     captioner = LlmAgent(
         name="captioner",
         model=llm,
-        description="Writes the Instagram post caption.",
-        instruction=captioner_instruction,
+        description="Writes the Instagram post caption for the finished reel.",
+        instruction=lambda ctx: prompt(
+            "captioner",
+            EDIT=json.dumps(
+                {
+                    "timeline": json.loads(ctx.state.get(DRAFT_SUMMARY) or "{}"),
+                    "footage": json.loads(ctx.state.get(FOOTAGE) or "[]"),
+                },
+                separators=(",", ":"),
+            ),
+            **context(ctx.state),
+        ),
         output_schema=PostCaption,
         output_key=POST_CAPTION,
     )
-    return Workflow(
-        name="reel_editor",
-        description="Turns a folder of raw clips and a brief into a styled CapCut draft.",
-        edges=[
-            (START, footage_node, director, critic, review_gate),
-            (review_gate, {"again": critic, "done": approval}),
-            (approval, {"revise": critic, "approved": stylist}),
-            (stylist, captioner),
+
+    def editor_instruction(ctx: ReadonlyContext) -> str:
+        return prompt(
+            "editor",
+            UPLOADS=", ".join(p.name for p in uploads(ctx.state)) or "(nothing yet)",
+            ANALYSED="yes" if ctx.state.get(FOOTAGE) else "no",
+            TIMELINE=ctx.state.get(DRAFT_SUMMARY) or "(no draft yet)",
+            SAVED=ctx.state.get(SAVED_PATH) or "(not saved yet)",
+            **context(ctx.state),
+        )
+
+    return LlmAgent(
+        name="editor",
+        model=llm,
+        description="A short-form video editor you can talk to.",
+        instruction=editor_instruction,
+        tools=[
+            set_brief,
+            list_uploads,
+            analyse_footage,
+            watch_video,
+            offer_choices,
+            AgentTool(director),
+            AgentTool(critic),
+            AgentTool(stylist),
+            AgentTool(captioner),
+            capcut_toolset(settings, EDITOR_TOOLS),
         ],
+        after_tool_callback=remember_draft,
     )

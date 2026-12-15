@@ -1,4 +1,5 @@
-"""The whole agent graph, offline: scripted LLM, canned video model, real MCP server."""
+"""A whole conversation with the editor, offline: scripted LLM, canned video model, real
+MCP server subprocesses, real ADK runner, AgentTool specialists and plugin."""
 
 import asyncio
 import json
@@ -9,29 +10,34 @@ from typing import Any
 import pytest
 
 from lasagnastack_agent.agent import agents
-from lasagnastack_agent.agent.approval import ApprovalDecision, ApprovalRequest
-from lasagnastack_agent.agent.run import run_reel
+from lasagnastack_agent.agent.chat import ChatEngine, TurnItem
 from lasagnastack_agent.common.settings import Settings
 from tests.agent.fakes import FakeVideoModel, ScriptedLlm, Step
+
+MARKERS = {
+    "editor": "You are LasagnaStack, a short-form video editor",
+    "director": "creative video director",
+    "critic": "harsh but fair",
+    "stylist": "motion designer",
+    "captioner": "You are writing the Instagram post caption",
+}
 
 
 @pytest.fixture
 def shoot(tmp_path: Path, landscape: Path, portrait: Path, still: Path, music: Path) -> Path:
-    folder = tmp_path / "Hana Don"
+    folder = tmp_path / "uploads"
     folder.mkdir()
     for source in (landscape, portrait, still, music):
         shutil.copy(source, folder / source.name)
-    (folder / "brief.txt").write_text("Hana Don, Soho. Cosy, upbeat. Score 9/10.")
-    (folder / "notes.md").write_text("ignored: not media, not the brief")
+    (folder / "notes.txt").write_text("not media: ignored")
     return folder
 
 
-def _clip(n: int) -> Any:
-    return lambda r: {"draft_id": r["draft_id"], "clip_id": r["clips"][n]["clip_id"]}
-
-
 def _scripts(shoot: Path, ids: list[str]) -> dict[str, list[Step]]:
-    """`ids` fills with the draft id once the director creates it (see remember_draft)."""
+    """`ids` fills with the draft id once the director creates it."""
+
+    def clip(n: int) -> Any:
+        return lambda r: {"draft_id": r["draft_id"], "clip_id": r["clips"][n]["clip_id"]}
 
     def add(name: str, start: float, end: float, **extra: Any) -> Step:
         return (
@@ -46,46 +52,60 @@ def _scripts(shoot: Path, ids: list[str]) -> dict[str, list[Step]]:
         )
 
     return {
+        "editor": [
+            # Turn 1: "make me a reel".
+            (
+                "set_brief",
+                lambda r: {"brief": "Hana Don, Soho. Cosy, upbeat.", "project_name": "Hana Don"},
+            ),
+            ("list_uploads", lambda r: {}),
+            ("analyse_footage", lambda r: {}),
+            ("director", lambda r: {"request": "First cut, cosy and upbeat."}),
+            ("critic", lambda r: {"request": "Review the first cut."}),
+            (
+                "offer_choices",
+                lambda r: {"question": "Which title?", "options": ["HANA DON", "Soho's best don"]},
+            ),
+            "Here's a first cut. Which title do you like?",
+            # Turn 2: the creator picks a title; the editor adds it itself.
+            (
+                "add_overlay",
+                lambda r: {"draft_id": ids[0], "text": "Soho's best don", "start_s": 0, "end_s": 2},
+            ),
+            "Added the title over the opening.",
+            # Turn 3: "finish it".
+            ("stylist", lambda r: {"request": "Warm and punchy."}),
+            ("captioner", lambda r: {"request": "Write the caption."}),
+            "Saved to CapCut. Here's your caption: Hana Don is the real deal.",
+        ],
         "director": [
             ("create_draft", lambda r: {"name": "Hana Don"}),
             add("landscape.mp4", 0, 2, crop_mode="right_third"),
             add("portrait.mp4", 0, 1.5),
             add("still.png", 0, 1, zoom_end=1.1),
-            ("set_caption", lambda r: {**_clip(0)(r), "text": "Best don in Soho"}),
-            (
-                "add_overlay",
-                lambda r: {"draft_id": r["draft_id"], "text": "HANA DON", "start_s": 0, "end_s": 3},
-            ),
+            ("set_caption", lambda r: {**clip(0)(r), "text": "Best don in Soho"}),
             ("validate_draft", lambda r: {"draft_id": r["draft_id"]}),
             "Hook on the pattern, build, close on the still.",
         ],
         "critic": [
-            # Round 1: watch, fix, record.
             ("render_preview", lambda r: {"draft_id": ids[0], "width": 180}),
-            ("watch_preview", lambda r: {"preview_path": r["path"]}),
+            ("watch_video", lambda r: {"path": r["path"], "question": "How does it play?"}),
             ("get_draft", lambda r: {"draft_id": ids[0]}),
-            ("update_clip", lambda r: {**_clip(1)(r), "speed": 1.5}),
-            ("record_review", lambda r: {"approved": False, "issues": ["sped up clip 2"]}),
-            "Fixed the slow middle.",
-            # Round 2: approve.
-            ("record_review", lambda r: {"approved": True, "issues": []}),
-            "Approved.",
-            # After the human asks for changes: make them, approve.
-            ("record_review", lambda r: {"approved": True, "issues": ["acted on notes"]}),
-            "Notes done.",
+            ("update_clip", lambda r: {**clip(1)(r), "speed": 1.5}),
+            "Sped up clip 2.",
         ],
         "stylist": [
             ("get_draft", lambda r: {"draft_id": ids[0]}),
             (
                 "set_caption",
                 lambda r: {
-                    **_clip(0)(r),
+                    **clip(0)(r),
                     "text": "Best don in Soho",
                     "font": "anton",
                     "border_color": "#000000",
                 },
             ),
-            ("update_clip", lambda r: {**_clip(0)(r), "transition_out": "dissolve"}),
+            ("update_clip", lambda r: {**clip(0)(r), "transition_out": "dissolve"}),
             (
                 "add_audio",
                 lambda r: {
@@ -95,108 +115,107 @@ def _scripts(shoot: Path, ids: list[str]) -> dict[str, list[Step]]:
                 },
             ),
             ("save_draft", lambda r: {"draft_id": r["draft_id"]}),
-            "Warm, punchy Anton captions.",
+            "Anton captions, a dissolve, and the music.",
         ],
         "captioner": [json.dumps({"caption": "Hana Don is the real deal. #soho"})],
     }
 
 
-MARKERS = {
-    "director": "creative video director",
-    "critic": "harsh but fair",
-    "stylist": "motion designer",
-    "captioner": "Instagram post caption",
-}
+async def _say(engine: ChatEngine, session_id: str, text: str) -> list[TurnItem]:
+    return [item async for item in engine.send(session_id, text)]
 
 
-def test_full_run_offline(settings: Settings, shoot: Path, monkeypatch: pytest.MonkeyPatch) -> None:
-    draft_ids: list[str] = []
-    scripts = _scripts(shoot, draft_ids)
+def test_conversation_offline(
+    settings: Settings, shoot: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    ids: list[str] = []
+    original = agents.remember_draft
+
+    def spy(tool: Any, args: Any, tool_context: Any, tool_response: Any) -> Any:
+        result = original(tool, args, tool_context, tool_response)
+        if agents.DRAFT_ID in tool_context.state and not ids:
+            ids.append(tool_context.state[agents.DRAFT_ID])
+        return result
+
+    monkeypatch.setattr(agents, "remember_draft", spy)
+    scripts = _scripts(shoot, ids)
     llm = ScriptedLlm(
         model="fake-model", scripts=scripts, markers=MARKERS, position={}, requests=[]
     )
     video = FakeVideoModel()
 
-    original = agents.remember_draft
+    async def conversation() -> tuple[list[list[TurnItem]], dict[str, Any], ChatEngine, str]:
+        engine = ChatEngine(settings, video_model=video, model=llm)
+        try:
+            session_id = await engine.new_session(uploads_dir=shoot)
+            turns = [
+                await _say(
+                    engine, session_id, "Here's my Hana Don shoot. Make me a reel, cosy and upbeat."
+                ),
+                await _say(engine, session_id, "Soho's best don"),
+                await _say(engine, session_id, "Love it. Finish it off."),
+            ]
+            return turns, await engine.state(session_id), engine, session_id
+        finally:
+            await engine.close()
 
-    def spy(tool: Any, args: Any, tool_context: Any, tool_response: Any) -> Any:
-        result = original(tool, args, tool_context, tool_response)
-        if agents.DRAFT_ID in tool_context.state and not draft_ids:
-            draft_ids.append(tool_context.state[agents.DRAFT_ID])
-        return result
+    turns, state, engine, session_id = asyncio.run(conversation())
 
-    asked: list[ApprovalRequest] = []
-
-    async def reviewer(request: ApprovalRequest) -> ApprovalDecision:
-        asked.append(request)
-        if len(asked) == 1:
-            return ApprovalDecision(decision="revise", feedback="Open on the still instead.")
-        return ApprovalDecision(decision="approve")
-
-    monkeypatch.setattr(agents, "remember_draft", spy)
-    result = asyncio.run(
-        run_reel(settings, shoot, video_model=video, model=llm, name="Hana Don", approve=reviewer)
-    )
-
-    # Every scripted step was used, in agent order.
-    assert {agent: llm.position.get(agent, 0) for agent in scripts} == {
-        agent: len(steps) for agent, steps in scripts.items()
-    }
+    # Every scripted step was used.
+    assert {a: llm.position.get(a, 0) for a in scripts} == {a: len(s) for a, s in scripts.items()}
     assert video.calls == ["ClipAnalysis", "ClipAnalysis", "PreviewReview"]
 
-    # The human saw a fresh preview twice, and their notes reached the critic.
-    assert len(asked) == 2
-    assert Path(asked[0].preview_path).is_file()
-    assert asked[0].review_rounds == 2 and asked[0].issues_fixed == [["sped up clip 2"]]
-    critic_prompts = [i for i in llm.instructions if "harsh but fair" in i]
-    assert "Open on the still instead." in critic_prompts[-1]
-    assert "Open on the still instead." not in critic_prompts[0]
+    first, second, third = turns
+    assert [i.text for i in first if i.kind == "message"] == [
+        "Here's a first cut. Which title do you like?"
+    ]
+    (choices,) = [i for i in first if i.kind == "choices"]
+    assert choices.options == ["HANA DON", "Soho's best don"]
+    activity = [i.text for i in first if i.kind == "activity"]
+    assert "Director is cutting the reel" in activity
+    assert "Director: add clip" in activity  # Nested specialist calls are visible too.
+    assert "Critic: update clip" in activity
+    assert not any(i.kind == "error" for turn in turns for i in turn)
+    assert [i.text for i in second if i.kind == "message"] == ["Added the title over the opening."]
 
-    assert result.draft_id == draft_ids[0]
-    assert result.saved_path and result.saved_path.startswith(str(settings.capcut_drafts_dir))
-    assert result.post_caption == "Hana Don is the real deal. #soho"
-    report = result.report
-    assert report.review_rounds == 1  # Reset by the human's notes, then one more round.
-    assert set(report.agents) >= {"footage", "director", "critic", "stylist", "captioner"}
-    assert report.agents["director"].tool_calls == 7
-    assert report.total_cost_usd == 0.0  # "fake-model" has no price.
-
-    workspace = Path(result.workspace)
-    inventories = json.loads((workspace / "inventories.json").read_text())
-    assert sorted(i["media_type"] for i in inventories) == ["audio", "image", "video", "video"]
-    clamped = [i for i in inventories if i["analysis"]][0]["analysis"]["segments"][0]
-    assert clamped["end_s"] <= 3.0
-    assert (workspace / "post_caption.txt").read_text().startswith("Hana Don")
-    assert (workspace / "report.json").is_file()
-    assert (workspace / "events.jsonl").stat().st_size > 0
-
-    spec = json.loads(
-        (settings.data_root_dir / "drafts" / result.draft_id / "draft.json").read_text()
-    )
-    assert spec["clips"][1]["speed"] == 1.5  # The critic's fix.
-    assert spec["clips"][0]["transition_out"] == "dissolve"  # The stylist's.
+    # The draft carried through the conversation: critic, editor and stylist all edited it.
+    spec = json.loads((settings.data_root_dir / "drafts" / ids[0] / "draft.json").read_text())
+    assert spec["clips"][1]["speed"] == 1.5
+    assert spec["overlays"][0]["text"] == "Soho's best don"
     assert spec["clips"][0]["caption"]["style"]["font"] == "anton"
     assert len(spec["audio"]) == 1
+    assert state[agents.SAVED_PATH].startswith(str(settings.capcut_drafts_dir))
+    assert state[agents.POST_CAPTION] == {"caption": "Hana Don is the real deal. #soho"}
+    assert state[agents.BRIEF].startswith("Hana Don")
+    assert any("Saved to CapCut" in i.text for i in third if i.kind == "message")
+
+    # The editor's instruction reflects where things stand.
+    editor_prompts = [i for i in llm.instructions if MARKERS["editor"] in i]
+    assert "Footage analysed: no" in editor_prompts[0]
+    assert "Footage analysed: yes" in editor_prompts[-1]
+    assert "landscape.mp4" in editor_prompts[0] and "notes.txt" not in editor_prompts[0]
+
+    report = engine.reports[session_id]
+    assert report.turns == 3
+    assert set(report.agents) >= {"editor", "director", "critic", "stylist", "captioner"}
+    assert report.agents["director"].tool_calls == 6
+    report_file = json.loads((engine.session_dir(session_id) / "report.json").read_text())
+    assert report_file["turns"] == 3
 
 
 def test_prompts_fill_every_token() -> None:
     for name, tokens in {
-        "director": ["SKILL", "BRIEF", "FOOTAGE", "DRAFT_NAME", "DRAFT_ID"],
-        "critic": [
-            "SKILL",
-            "BRIEF",
-            "FOOTAGE",
-            "DRAFT_ID",
-            "ROUND",
-            "MAX_ROUNDS",
-            "PREVIOUS_ISSUES",
-            "HUMAN_FEEDBACK",
+        "editor": [
+            "UPLOADS", "ANALYSED", "BRIEF", "DRAFT_NAME", "SKILL", "DRAFT_ID", "SAVED", "TIMELINE",
+            "FOOTAGE", "MAX_ROUNDS",
         ],
+        "director": ["SKILL", "BRIEF", "FOOTAGE", "DRAFT_NAME", "DRAFT_ID"],
+        "critic": ["SKILL", "BRIEF", "FOOTAGE", "DRAFT_ID", "MAX_ROUNDS"],
         "stylist": ["SKILL", "BRIEF", "DRAFT_ID", "MUSIC", "FOOTAGE"],
         "captioner": ["SKILL", "BRIEF", "EDIT", "FOOTAGE", "DRAFT_ID"],
-        "watch": ["BRIEF"],
+        "watch": ["BRIEF", "QUESTION"],
         "analyse": ["SOURCE", "DURATION", "SCENE_CUTS"],
-    }.items():
+    }.items():  # fmt: skip
         text = agents.prompt(name, **dict.fromkeys(tokens, "x"))
         assert "{{" not in text, name
 
@@ -206,5 +225,10 @@ def test_tool_filters_name_real_tools(settings: Settings) -> None:
 
     server = build_server(settings)
     names = {tool.name for tool in asyncio.run(server.list_tools())}
-    for tools in (agents.DIRECTOR_TOOLS, agents.CRITIC_TOOLS, agents.STYLIST_TOOLS):
+    for tools in (
+        agents.DIRECTOR_TOOLS,
+        agents.CRITIC_TOOLS,
+        agents.STYLIST_TOOLS,
+        agents.EDITOR_TOOLS,
+    ):
         assert set(tools) <= names

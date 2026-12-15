@@ -9,6 +9,7 @@ export default {
         ink: "var(--ink)",
         muted: "var(--muted)",
         basil: "var(--basil)",
+        "basil-soft": "var(--basil-soft)",
         saffron: "var(--saffron)",
         rule: "var(--rule)",
       },

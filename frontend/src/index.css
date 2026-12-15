@@ -9,6 +9,7 @@
   --ink: #17212b;
   --muted: #5d6b78;
   --basil: #2f6b4f;
+  --basil-soft: #5b9277;
   --saffron: #f2b33d;
   --rule: #cdd6de;
 
@@ -44,44 +45,72 @@ body {
   outline-offset: 2px;
 }
 
-/* A2UI's Video fills its column; make it a phone-shaped 9:16 frame instead. */
-.stage video {
-  aspect-ratio: 9 / 16 !important;
-  height: min(68vh, 620px) !important;
-  width: auto !important;
-  max-width: 100% !important;
-  margin-inline: auto !important;
-  display: block !important;
-  border-radius: 20px;
-  background: var(--ink);
-  object-fit: contain;
+/* Assistant replies. */
+.prose-chat {
+  line-height: 1.6;
+  max-width: 68ch;
 }
-
-.stage h3 {
-  font-size: 1.5rem;
-  font-weight: 800;
-  letter-spacing: -0.01em;
-  line-height: 1.15;
+.prose-chat > * + * {
+  margin-top: 0.7em;
 }
-
-.stage h4 {
-  font-size: 1.1rem;
+.prose-chat ul {
+  list-style: disc;
+  padding-left: 1.25rem;
+}
+.prose-chat ol {
+  list-style: decimal;
+  padding-left: 1.25rem;
+}
+.prose-chat strong {
   font-weight: 700;
 }
-
-.stage ul {
-  list-style: none;
-  padding: 0;
+.prose-chat code {
+  font-size: 0.9em;
+  background: var(--plate);
+  border-radius: 6px;
+  padding: 0.05em 0.35em;
 }
 
-.stage li {
-  padding: 0.2rem 0;
-  border-bottom: 1px solid var(--rule);
+/* A2UI choice cards: one row of option buttons, wrapping on small screens. */
+.choice a2ui-react-row > div,
+.choice [class*="row"] {
+  flex-wrap: wrap;
 }
 
-.stage code {
-  font-size: 0.85em;
-  word-break: break-all;
+/* The phone frame around the preview. */
+.phone video,
+.phone > div {
+  box-shadow:
+    0 0 0 10px var(--ink),
+    0 24px 48px -24px rgb(23 33 43 / 0.45);
+}
+
+.thinking::after {
+  content: "…";
+  animation: blink 1.2s steps(4, end) infinite;
+}
+
+.pulse {
+  animation: pulse 1.4s ease-in-out infinite;
+}
+
+@keyframes pulse {
+  50% {
+    opacity: 0.35;
+  }
+}
+
+@keyframes blink {
+  0% {
+    opacity: 0.2;
+  }
+  50% {
+    opacity: 1;
+  }
+}
+
+.activity summary::-webkit-details-marker {
+  display: none;
 }
 
 @media (prefers-reduced-motion: reduce) {

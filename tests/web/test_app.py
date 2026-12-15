@@ -1,9 +1,10 @@
-"""The web backend end to end over HTTP, with the fake runner instead of agents."""
+"""The web backend over real HTTP, with the scripted conversation (tests/web/scenario.py)."""
 
 import json
 import socket
 import threading
 import time
+from collections.abc import Callable, Iterator
 from pathlib import Path
 from typing import Any
 
@@ -14,7 +15,7 @@ import uvicorn
 from lasagnastack_agent.common.settings import Settings
 from lasagnastack_agent.web import ui
 from lasagnastack_agent.web.app import create_app
-from tests.web.fake_runner import calls, fake_run_reel
+from tests.web import scenario
 
 
 def free_port() -> int:
@@ -25,12 +26,10 @@ def free_port() -> int:
 
 
 @pytest.fixture
-def server(settings: Settings) -> Any:
+def server(settings: Settings) -> Iterator[str]:
     port = free_port()
-    config = uvicorn.Config(
-        create_app(settings, runner=fake_run_reel), host="127.0.0.1", port=port, log_level="error"
-    )
-    instance = uvicorn.Server(config)
+    app = create_app(settings, scenario.engine(settings))
+    instance = uvicorn.Server(uvicorn.Config(app, host="127.0.0.1", port=port, log_level="error"))
     thread = threading.Thread(target=instance.run, daemon=True)
     thread.start()
     for _ in range(100):
@@ -39,105 +38,107 @@ def server(settings: Settings) -> Any:
         time.sleep(0.05)
     yield f"http://127.0.0.1:{port}"
     instance.should_exit = True
-    thread.join(timeout=5)
+    thread.join(timeout=10)
 
 
-def _start(base: str, landscape: Path, portrait: Path, **form: str) -> str:
-    files = [("files", (p.name, p.read_bytes(), "video/mp4")) for p in (landscape, portrait)]
-    response = httpx.post(
-        f"{base}/api/runs", files=files, data={"brief": "Hana Don, Soho", **form}, timeout=30
-    )
-    response.raise_for_status()
-    run_id: str = response.json()["run_id"]
-    return run_id
+Items = list[dict[str, Any]]
 
 
-def _events(base: str, run_id: str, until: Any) -> list[dict[str, Any]]:
-    """Reads the SSE stream until `until(items)` is true (or the stream ends)."""
-    items: list[dict[str, Any]] = []
-    with httpx.stream("GET", f"{base}/api/runs/{run_id}/events", timeout=60) as response:
+def read_until(base: str, session_id: str, done: Callable[[Items], bool]) -> Items:
+    """Follows the event stream (transcript first) until `done(items)`."""
+    items: Items = []
+    with httpx.stream("GET", f"{base}/api/sessions/{session_id}/events", timeout=120) as response:
         for line in response.iter_lines():
             if line.startswith("data: "):
                 items.append(json.loads(line[6:]))
-                if until(items):
+                if done(items):
                     break
     return items
 
 
-def _surfaces(items: list[dict[str, Any]], key: str) -> list[dict[str, Any]]:
-    return [i["message"][key] for i in items if i["kind"] == "a2ui" and key in i["message"]]
+def idle_count(n: int) -> Callable[[Items], bool]:
+    return lambda items: sum(i == {"kind": "status", "busy": False} for i in items) >= n
 
 
-def test_run_with_revise_then_approve(
-    server: str, settings: Settings, landscape: Path, portrait: Path
-) -> None:
-    run_id = _start(server, landscape, portrait, name="Hana Don", skill="Be bold.")
-    waiting = lambda items: any(i.get("status") == "waiting" for i in items)  # noqa: E731
-
-    items = _events(server, run_id, waiting)
-    assert {s["surfaceId"] for s in _surfaces(items, "createSurface")} == {
-        ui.PROGRESS,
-        ui.REVIEW,
-    }
-    assert all(
-        m.get("version") == "1.0" for m in (i["message"] for i in items if i["kind"] == "a2ui")
-    )
-    review_data = [d for d in _surfaces(items, "updateDataModel") if d["surfaceId"] == ui.REVIEW][
-        -1
+def test_chat_end_to_end(server: str, settings: Settings, landscape: Path, portrait: Path) -> None:
+    session_id = httpx.post(f"{server}/api/sessions", json={"name": "Hana Don"}).json()[
+        "session_id"
     ]
-    preview = httpx.get(server + review_data["value"]["previewUrl"])
-    assert preview.status_code == 200 and preview.headers["content-type"] == "video/mp4"
-    assert calls[-1]["brief"] == "Hana Don, Soho"
-    assert calls[-1]["skill"] is not None
+    files = [("files", (p.name, p.read_bytes(), "video/mp4")) for p in (landscape, portrait)]
+    uploaded = httpx.post(f"{server}/api/sessions/{session_id}/files", files=files, timeout=30)
+    assert uploaded.json() == {"names": ["landscape.mp4", "portrait.mp4"]}
 
-    # Revising needs notes.
-    empty = {"name": ui.REVISE_ACTION, "surfaceId": ui.REVIEW, "context": {"feedback": " "}}
-    assert httpx.post(f"{server}/api/runs/{run_id}/actions", json=empty).status_code == 409
-    revise = {**empty, "context": {"feedback": "Swap the order."}}
-    assert httpx.post(f"{server}/api/runs/{run_id}/actions", json=revise).status_code == 200
-
-    # A second review card follows; approve it.
-    items = _events(
-        server, run_id, lambda items: sum(i.get("status") == "waiting" for i in items) == 2
+    send = httpx.post(
+        f"{server}/api/sessions/{session_id}/messages",
+        json={"text": "Make me a reel, cosy and upbeat."},
     )
-    approve = {"name": ui.APPROVE_ACTION, "surfaceId": ui.REVIEW, "context": {}}
-    assert httpx.post(f"{server}/api/runs/{run_id}/actions", json=approve).status_code == 200
+    assert send.status_code == 200
+    busy = httpx.post(f"{server}/api/sessions/{session_id}/messages", json={"text": "again"})
+    assert busy.status_code == 409
 
-    items = _events(server, run_id, lambda items: False)  # Replays everything, then ends.
-    assert items[-1]["kind"] == "a2ui"
-    statuses = [i["status"] for i in items if i["kind"] == "status"]
-    assert statuses == ["waiting", "running", "waiting", "running", "done"]
-    result_components = [
-        c
-        for u in _surfaces(items, "updateComponents")
-        if u["surfaceId"] == ui.RESULT
-        for c in u["components"]
-    ]
-    texts = " ".join(str(c.get("text", "")) for c in result_components)
-    assert "Saved to CapCut" in texts and "Swap the order." in texts
-    video = next(c for c in result_components if c["component"] == "Video")
-    assert httpx.get(server + video["url"]).status_code == 200
-    assert any(settings.capcut_drafts_dir.iterdir())
-    assert httpx.post(f"{server}/api/runs/{run_id}/actions", json=approve).status_code == 409
+    items = read_until(server, session_id, idle_count(1))
+    kinds = [i["kind"] for i in items]
+    assert kinds[:2] == ["files", "user"]
+    user = items[1]
+    assert user["files"] == ["landscape.mp4", "portrait.mp4"]
+    activity = [i["text"] for i in items if i["kind"] == "activity"]
+    assert "Analysing your footage" in activity and "Director: add clip" in activity
+    assert any(i["kind"] == "assistant" and "first cut" in i["text"] for i in items)
 
+    # The choice arrives as an A2UI v1.0 surface with a button per title.
+    a2ui = [i["message"] for i in items if i["kind"] == "a2ui"]
+    created = [m["createSurface"] for m in a2ui if "createSurface" in m]
+    assert created and created[0]["catalogId"] == ui.CATALOG_ID
+    buttons = [
+        c for m in a2ui if "updateComponents" in m for c in m["updateComponents"]["components"]
+        if c["component"] == "Button"
+    ]  # fmt: skip
+    assert [b["action"]["event"]["context"]["option"] for b in buttons] == scenario.TITLES
 
-def test_rejects_unsupported_uploads(server: str) -> None:
-    response = httpx.post(
-        f"{server}/api/runs",
-        files=[("files", ("notes.exe", b"x", "application/octet-stream"))],
-        data={"brief": "x"},
+    preview = [i for i in items if i["kind"] == "preview"][-1]
+    assert preview["name"] == "Hana Don" and len(preview["clips"]) == 2
+    assert preview["clips"][0]["caption"] == "Best don in Soho"
+    video = httpx.get(server + preview["url"])
+    assert video.status_code == 200 and video.headers["content-type"] == "video/mp4"
+
+    # Clicking a title is an A2UI action; it becomes the next message.
+    surface_id = created[0]["surfaceId"]
+    action = {"name": "choose", "surfaceId": surface_id, "context": {"option": scenario.TITLES[1]}}
+    assert httpx.post(f"{server}/api/sessions/{session_id}/actions", json=action).status_code == 200
+    items = read_until(server, session_id, idle_count(2))
+    assert {"kind": "a2ui", "message": ui.delete(surface_id)} in items
+    assert {"kind": "user", "text": scenario.TITLES[1], "files": []} in items
+    assert [i for i in items if i["kind"] == "preview"][-1]["overlays"] == [scenario.TITLES[1]]
+
+    # A free-form request the editor handles itself.
+    httpx.post(
+        f"{server}/api/sessions/{session_id}/messages", json={"text": "Slow the second clip down."}
     )
-    assert response.status_code == 400
-    assert httpx.get(f"{server}/api/runs/run_nope/events").status_code == 404
+    items = read_until(server, session_id, idle_count(3))
+    last_preview = [i for i in items if i["kind"] == "preview"][-1]
+    assert last_preview["clips"][1]["duration_s"] == 3.0  # 1.5 s at half speed.
+    assert last_preview["url"] != preview["url"]  # Re-rendered after the edit.
+    assert not [i for i in items if i["kind"] == "error"]
 
 
-def test_real_runner_needs_a_key(settings: Settings, landscape: Path) -> None:
+def test_errors(server: str) -> None:
+    session_id = httpx.post(f"{server}/api/sessions", json={}).json()["session_id"]
+    bad = [("files", ("notes.exe", b"x", "application/octet-stream"))]
+    assert httpx.post(f"{server}/api/sessions/{session_id}/files", files=bad).status_code == 400
+    assert httpx.get(f"{server}/api/sessions/chat_nope").status_code == 404
+    assert httpx.get(f"{server}/api/sessions/{session_id}/preview.mp4").status_code == 404
+    unknown = {"name": "launch", "surfaceId": "x", "context": {}}
+    assert (
+        httpx.post(f"{server}/api/sessions/{session_id}/actions", json=unknown).status_code == 400
+    )
+    update = {"skill": "Always open with the dish.", "name": "X"}
+    assert httpx.put(f"{server}/api/sessions/{session_id}/settings", json=update).status_code == 200
+
+
+def test_real_engine_needs_a_key(settings: Settings) -> None:
     from fastapi.testclient import TestClient
 
-    client = TestClient(create_app(settings))  # The real run_reel, and no key set.
-    response = client.post(
-        "/api/runs",
-        files=[("files", (landscape.name, landscape.read_bytes(), "video/mp4"))],
-        data={"brief": "x"},
-    )
+    with TestClient(create_app(settings)) as client:  # The real Gemini engine, no key.
+        session_id = client.post("/api/sessions", json={}).json()["session_id"]
+        response = client.post(f"/api/sessions/{session_id}/messages", json={"text": "hi"})
     assert response.status_code == 400 and "LSA_GEMINI_API_KEY" in response.text

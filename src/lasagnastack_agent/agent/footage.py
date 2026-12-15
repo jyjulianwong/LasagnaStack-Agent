@@ -9,6 +9,8 @@ variance.
   probed, and scene-cut; stills and audio are just probed.
 - analyse: each normalised video goes to the video model once; answers are cached by
   file content + model, so re-runs never re-bill.
+
+Both run inside the editor agent's `analyse_footage` tool.
 """
 
 import hashlib
@@ -29,11 +31,25 @@ _NORM_W, _NORM_H, _NORM_FPS = 480, 854, 5
 
 
 def find_brief(clips_dir: Path) -> str:
-    """The creator brief: the single .txt file in the clips folder."""
+    """The creator brief: the single .txt file in the clips folder (v1's input layout)."""
     briefs = sorted(clips_dir.glob("*.txt"))
     if len(briefs) != 1:
         raise ValueError(f"expected exactly one brief .txt in {clips_dir}, found {len(briefs)}")
     return briefs[0].read_text(encoding="utf-8")
+
+
+def list_media(folder: Path) -> list[Path]:
+    """Every supported media file in a folder, video or not; [] if none or no folder."""
+    if not folder.is_dir():
+        return []
+    media = []
+    for path in sorted(folder.iterdir()):
+        try:
+            kind_of(path)
+        except ValueError:
+            continue
+        media.append(path.resolve())
+    return media
 
 
 def find_media(clips_dir: Path) -> list[Path]:
@@ -50,10 +66,14 @@ def find_media(clips_dir: Path) -> list[Path]:
 
 
 def ingest(clips_dir: Path, workspace: Path) -> list[ClipInventory]:
+    return ingest_paths(find_media(clips_dir), workspace)
+
+
+def ingest_paths(media: list[Path], workspace: Path) -> list[ClipInventory]:
     norm_dir = workspace / "normalised"
     norm_dir.mkdir(parents=True, exist_ok=True)
     inventories = []
-    for path in find_media(clips_dir):
+    for path in media:
         info = probe(path)
         inventory = ClipInventory(
             source_path=str(path),
@@ -107,7 +127,7 @@ def scene_cuts(path: Path) -> list[float]:
     except Exception:
         logger.warning("scene detection failed", extra={"data": {"path": str(path)}}, exc_info=True)
         return []
-    return [round(float(scene[0].get_seconds()), 2) for scene in scenes[1:]]
+    return [round(float(scene[0].seconds), 2) for scene in scenes[1:]]
 
 
 def analyse(
@@ -116,8 +136,10 @@ def analyse(
     model: VideoModel,
     model_name: str,
     max_workers: int = 4,
+    cache_dir: Path | None = None,
 ) -> list[ClipInventory]:
-    cache_dir = workspace / "cache"
+    """`cache_dir` defaults to the workspace's; share one across sessions to reuse answers."""
+    cache_dir = cache_dir or workspace / "cache"
     cache_dir.mkdir(parents=True, exist_ok=True)
     prompt_template = (
         resources.files("lasagnastack_agent.agent.prompts").joinpath("analyse.md").read_text()
