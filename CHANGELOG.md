@@ -2,6 +2,11 @@
 
 The repo isn't versioned; entries are dated.
 
+## 2026-12-15: design notes renamed
+
+`docs/DESIGN-NOTES.md` → `docs/ARCH-DESIGN-RECORD-0001.md` (its title now matches). Links
+elsewhere in this changelog point at the new name.
+
 ## 2026-12-15: renames
 
 `src/lasagnastack_agent/web/` → `server/` (its `ui.py` → `a2ui_messages.py`), `frontend/` →
@@ -47,7 +52,7 @@ deterministic footage prep (normalise, scene cuts, cached Gemini analysis), then
 director, a critic loop that renders and watches previews, a human approval step, a
 stylist that saves into CapCut, and a captioner. v1's prompts are ported and rewritten
 for tool use. `lasagnastack-agent make` (with `--review`) and `eval`; each run writes a
-cost/latency `report.json`. MLflow is dropped for now (see `docs/DESIGN-NOTES.md`).
+cost/latency `report.json`. MLflow is dropped for now (see `docs/ARCH-DESIGN-RECORD-0001.md`).
 
 **Web app**: `lasagnastack-web` (FastAPI) runs the workflow and streams A2UI v1.0
 surfaces over SSE: live progress, a review card (preview video, notes, approve or
@@ -67,7 +72,7 @@ deployable, ruff (100 cols) + `mypy --strict` + pytest-cov, pydantic-settings wi
 `LSA_` prefix, JSON logging, gitleaks-only CI, dated changelog.
 
 First component: a CapCut MCP server, written in-house rather than adopting a community
-one (see `docs/DESIGN-NOTES.md`). Its CapCut writer is ported from LasagnaStack's
+one (see `docs/ARCH-DESIGN-RECORD-0001.md`). Its CapCut writer is ported from LasagnaStack's
 `video_editors/pycapcut.py`, the only writer verified to open in CapCut Desktop 8.5 on
 macOS. Ideas taken from VectCutAPI: incremental, id-addressed draft editing; separate
 source in/out points from timeline placement; version-pinned draft format; replace the

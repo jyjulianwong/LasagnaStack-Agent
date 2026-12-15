@@ -27,7 +27,7 @@ needs. Today they all run on one Mac.
 
 `common/` (settings, JSON logging) is shared and depends on nothing beyond pydantic. The
 agents reach the MCP server only through MCP; the server renders the preview panel's
-video in-process with `capcut_mcp.preview` (see [DESIGN-NOTES](docs/DESIGN-NOTES.md#cloud)
+video in-process with `capcut_mcp.preview` (see [ARCH-DESIGN-RECORD-0001](docs/ARCH-DESIGN-RECORD-0001.md#cloud)
 for what changes in the cloud).
 
 ## 2. The editor and its tools
@@ -278,7 +278,7 @@ it. None of that is in this project yet. What exists:
   draft spec (clips, trims, crop, zoom, transitions, captions, overlays with fonts,
   borders, shadows, backgrounds and animations, audio). It also reads text animations
   and borders in the form pyCapCut writes them, which v1's inverter missed
-  ([DESIGN-NOTES](docs/DESIGN-NOTES.md#found-while-porting-the-inverter)).
+  ([ARCH-DESIGN-RECORD-0001](docs/ARCH-DESIGN-RECORD-0001.md#found-while-porting-the-inverter)).
 - `lasagnastack-agent eval` scores an agent's draft against a hand edit.
 
 The planned design: a skill-writer specialist (an `AgentTool`, so you could say "learn my

@@ -1,4 +1,4 @@
-# Design notes
+# Architecture design record 0001: design notes
 
 Why the project is shaped the way it is. Not a spec: `ARCHITECTURE.md` describes what
 exists. Started from the viability research in December 2026.

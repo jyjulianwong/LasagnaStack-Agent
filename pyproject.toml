@@ -11,7 +11,7 @@ dependencies = [
 [project.optional-dependencies]
 # Installed by the CapCut MCP server only. Runs on the Mac that has CapCut Desktop:
 # it writes draft folders into CapCut's own drafts directory, so it can't be a
-# container (yet) — see docs/DESIGN-NOTES.md "Cloud".
+# container (yet) — see docs/ARCH-DESIGN-RECORD-0001.md "Cloud".
 capcut-mcp = [
     "mcp>=1.20,<2.0",
     "pillow>=11.0,<14.0",

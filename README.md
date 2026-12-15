@@ -12,7 +12,7 @@ choices.
 Runs locally on the Mac that has CapCut Desktop; cloud deployment comes later.
 
 > Code-level detail is in [`ARCHITECTURE.md`](ARCHITECTURE.md); why it's shaped this way,
-> and what's still open, in [`docs/DESIGN-NOTES.md`](docs/DESIGN-NOTES.md).
+> and what's still open, in [`docs/ARCH-DESIGN-RECORD-0001.md`](docs/ARCH-DESIGN-RECORD-0001.md).
 
 ---
 
