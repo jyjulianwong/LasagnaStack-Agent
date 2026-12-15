@@ -111,6 +111,10 @@ reference set is LasagnaStack's optimize-skill trainset; since v1's export copie
 source clip into the draft folder, each reference draft already contains its footage.
 Missing: the briefs for those references.
 
+`optimize-skill` itself (learning a skill from those hand edits) isn't ported yet; how
+skills work today, and the planned design, are in
+[ARCHITECTURE §5](../ARCHITECTURE.md#5-skills).
+
 ## Cloud
 
 A CapCut draft is a local folder. A cloud deployment needs:

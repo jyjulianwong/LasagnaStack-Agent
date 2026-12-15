@@ -4,11 +4,12 @@ How LasagnaStack Agent is put together and where the code lives. Diagrams are
 [Mermaid](https://mermaid.js.org/).
 
 - [1. Deployables](#1-deployables)
-- [2. The editor agent](#2-the-editor-agent)
+- [2. The editor and its tools](#2-the-editor-and-its-tools)
 - [3. CapCut MCP server](#3-capcut-mcp-server)
 - [4. Saving a draft](#4-saving-a-draft)
-- [5. Web app: chat, preview, A2UI](#5-web-app-chat-preview-a2ui)
-- [6. Where to find things](#6-where-to-find-things)
+- [5. Skills](#5-skills)
+- [6. Web app: chat, preview, A2UI](#6-web-app-chat-preview-a2ui)
+- [7. Where to find things](#7-where-to-find-things)
 
 ---
 
@@ -25,31 +26,143 @@ needs. Today they all run on one Mac.
 | Client | `client/` (npm) | `npm run dev` / `npm run build` | Browser |
 
 `common/` (settings, JSON logging) is shared and depends on nothing beyond pydantic. The
-agents reach the MCP server only through MCP; the web backend renders the preview panel's
+agents reach the MCP server only through MCP; the server renders the preview panel's
 video in-process with `capcut_mcp.preview` (see [DESIGN-NOTES](docs/DESIGN-NOTES.md#cloud)
 for what changes in the cloud).
 
-## 2. The editor agent
+## 2. The editor and its tools
 
-You chat with one `LlmAgent`, the **editor**. It decides what to do each turn: ask about
-the brief, analyse footage, make an edit itself, or hand bigger jobs to a specialist. The
-specialists are `AgentTool`s: the editor calls them like tools, they share its session
-state (brief, footage, draft id) and write back to it.
+You chat with one `LlmAgent`, the **editor**: the orchestrator. Each turn it decides what
+to do: ask about the brief, analyse footage, make an edit itself, or hand a bigger job to
+a specialist. The four specialists are `AgentTool`s: the editor calls them like any
+other tool, with a free-text `request`; they run their own model loop with their own
+tools, share the editor's session state (brief, footage, draft id, skill) and write back
+to it, and return their final reply to the editor as the tool's result.
 
 ```mermaid
-flowchart LR
-    YOU([you]) <-->|chat| ED["editor (LlmAgent)"]
-    ED --> OWN["own tools<br/>set_brief · list_uploads · analyse_footage<br/>watch_video · offer_choices<br/>CapCut MCP (edits, preview, save)"]
-    ED --> DIR["director (AgentTool)<br/>builds a cut"]
-    ED --> CRIT["critic (AgentTool)<br/>render → watch → fix, up to N rounds"]
-    ED --> STY["stylist (AgentTool)<br/>style, music, save_draft"]
-    ED --> CAP["captioner (AgentTool)<br/>post caption"]
-    DIR & CRIT & STY --> MCP[(CapCut MCP server)]
+flowchart TB
+    YOU([you]) <-->|chat| ED
+
+    subgraph EDITOR["editor (LlmAgent, orchestrator)"]
+        ED["model + editor.md"]
+    end
+
+    subgraph FN["function tools (in-process)"]
+        SB[set_brief]
+        LU[list_uploads]
+        AF[analyse_footage]
+        WV[watch_video]
+        OC[offer_choices]
+    end
+
+    subgraph SPEC["specialists (AgentTools)"]
+        DIR["director<br/>director.md"]
+        CRIT["critic<br/>critic.md"]
+        STY["stylist<br/>stylist.md"]
+        CAP["captioner<br/>captioner.md<br/>(structured output)"]
+    end
+
+    subgraph MCP["CapCut MCP server (one stdio subprocess per agent, filtered)"]
+        M_ED["editor's 21 tools"]
+        M_DIR["director's 14"]
+        M_CRIT["critic's 14"]
+        M_STY["stylist's 9"]
+    end
+
+    ED --> SB & LU & AF & WV & OC
+    ED --> DIR & CRIT & STY & CAP
+    ED --> M_ED
+    DIR --> M_DIR
+    CRIT --> M_CRIT
+    CRIT --> WV
+    STY --> M_STY
+    AF & WV -.-> GEM[(Gemini video model)]
+    OC -.->|A2UI card| YOU
 ```
+
+### Function tools
+
+| Tool | Parameters | Used by | Does |
+|---|---|---|---|
+| `set_brief` | `brief`, `project_name` | editor | Records the brief and project name in state, for every agent |
+| `list_uploads` | | editor | The conversation's media: path, type, duration, size |
+| `analyse_footage` | | editor | Normalises and analyses every upload (cached per file), puts the inventories in state |
+| `watch_video` | `path`, `question` | editor, critic | The video model watches a preview or an upload and reports strengths and problems with timestamps |
+| `offer_choices` | `question`, `options` | editor | Shows clickable options in the chat (A2UI card); the pick comes back as your next message |
+| `director` / `critic` / `stylist` / `captioner` | `request` | editor | Runs that specialist (AgentTool) |
+
+### CapCut MCP tools, by agent
+
+Each agent gets its own MCP connection with a `tool_filter` (`DIRECTOR_TOOLS`,
+`CRITIC_TOOLS`, `STYLIST_TOOLS`, `EDITOR_TOOLS` in `agent/agents.py`). The captioner has
+no tools: it only writes.
+
+| MCP tool | editor | director | critic | stylist |
+|---|:-:|:-:|:-:|:-:|
+| `list_catalog` | ✓ | ✓ | ✓ | ✓ |
+| `probe_media` | ✓ | ✓ | ✓ | |
+| `create_draft` | ✓ | ✓ | | |
+| `list_drafts` | ✓ | | | |
+| `get_draft` | ✓ | ✓ | ✓ | ✓ |
+| `delete_draft` | | | | |
+| `add_clip` | ✓ | ✓ | ✓ | |
+| `update_clip` | ✓ | ✓ | ✓ | ✓ |
+| `move_clip` | ✓ | ✓ | ✓ | |
+| `remove_clip` | ✓ | ✓ | ✓ | |
+| `set_caption` | ✓ | ✓ | ✓ | ✓ |
+| `remove_caption` | ✓ | ✓ | ✓ | |
+| `add_overlay` | ✓ | ✓ | ✓ | |
+| `update_overlay` | ✓ | ✓ | ✓ | ✓ |
+| `remove_overlay` | ✓ | ✓ | ✓ | |
+| `add_audio` | ✓ | | | ✓ |
+| `update_audio` | ✓ | | | ✓ |
+| `remove_audio` | ✓ | | | |
+| `validate_draft` | ✓ | ✓ | ✓ | ✓ |
+| `render_preview` | ✓ | | ✓ | |
+| `save_draft` | ✓ | | | ✓ |
+| `import_capcut_draft` | ✓ | | | |
+
+Why these splits: the director builds structure (clips and plain text) but doesn't save;
+the critic can change anything structural and render previews, but can't start a new
+draft or save; the stylist only changes how things look and sounds, then saves; the
+editor can do all of it for direct requests. `delete_draft` isn't given to any agent, so
+nothing in a chat can delete work; it's there for standalone MCP clients (e.g. Claude Code).
+
+### A typical turn
+
+"Make me a reel from these, cosy and upbeat" usually becomes:
+
+```mermaid
+sequenceDiagram
+    participant U as you
+    participant E as editor
+    participant D as director
+    participant C as critic
+    participant M as CapCut MCP
+    U->>E: message (+ uploads)
+    E->>E: set_brief, list_uploads, analyse_footage
+    E->>D: director(request)
+    D->>M: create_draft, add_clip ×N, set_caption, add_overlay, validate_draft
+    D-->>E: summary of the cut
+    E->>C: critic(request)
+    loop up to LSA_REVIEW_MAX_ROUNDS
+        C->>M: render_preview
+        C->>C: watch_video(preview)
+        C->>M: update_clip / move_clip / ... , validate_draft
+    end
+    C-->>E: what it changed
+    E-->>U: reply (+ offer_choices card)
+```
+
+A follow-up like "slow the second clip down" is usually one `update_clip` by the editor
+itself; "finish it" is `stylist` then `captioner`. The order isn't fixed: it's the
+editor's judgement each turn, guided by `editor.md`.
+
+### Code
 
 | Piece | File |
 |---|---|
-| Editor, specialists, own tools, tool filters, `remember_draft` | `agent/agents.py` |
+| Editor, specialists, function tools, tool filters, `remember_draft` | `agent/agents.py` |
 | Conversations: turns, streaming, activity/usage plugin, reports | `agent/chat.py` |
 | Footage prep (deterministic, inside `analyse_footage`) | `agent/footage.py` |
 | Video model (footage analysis, `watch_video`) | `agent/video_model.py` |
@@ -128,12 +241,58 @@ flowchart TD
     META --> DONE(["CapCut lists it on its home screen"])
 ```
 
-## 5. Web app: chat, preview, A2UI
+## 5. Skills
+
+A skill is an account's house style in Markdown (tone, title cards, colours, CTA
+wording); v1's skill files work as they are.
+
+```mermaid
+flowchart LR
+    DIALOG["web app: Account skill dialog"] -->|"PUT /api/sessions/{id}/settings"| STATE
+    FLAG["CLI: --skill skill.md"] -->|"new_session(skill=...)"| STATE
+    STATE[("session state<br/>skill_text")] --> P1["editor.md"]
+    STATE --> P2["director.md"]
+    STATE --> P3["critic.md"]
+    STATE --> P4["stylist.md"]
+    STATE --> P5["captioner.md"]
+```
+
+- It lives in the conversation's session state (`skill_text`) and is written into the
+  editor's and every specialist's prompt on each model call (they're callables, so a
+  skill changed mid-conversation applies from the next call).
+- How strongly each prompt defers to it: the director, critic and captioner prompts say
+  the skill wins where it conflicts with their defaults; the stylist's prompt points it
+  to the skill for colours and transitions only; the editor sees it as context.
+- `analyse.md` and `watch.md` don't get it: analysing footage and watching a cut should
+  be neutral about style.
+- Scope is one conversation; "New chat" starts without one. The dialog doesn't show a
+  skill saved earlier in the conversation after a page reload (the server still has it).
+
+### Learning a skill from hand edits (`optimize-skill`): not ported
+
+v1's `optimize-skill` read a folder of hand-edited CapCut drafts, recovered each one's
+cut list and styling, and had an LLM write a skill from them, then critique and revise
+it. None of that is in this project yet. What exists:
+
+- `import_capcut_draft` / `capcut_mcp/importer.py` reads a hand-edited draft into a
+  draft spec (clips, trims, crop, zoom, transitions, captions, overlays with fonts,
+  borders, shadows, backgrounds and animations, audio). It also reads text animations
+  and borders in the form pyCapCut writes them, which v1's inverter missed
+  ([DESIGN-NOTES](docs/DESIGN-NOTES.md#found-while-porting-the-inverter)).
+- `lasagnastack-agent eval` scores an agent's draft against a hand edit.
+
+The planned design: a skill-writer specialist (an `AgentTool`, so you could say "learn my
+style from these drafts" in the chat) that imports each draft, writes a skill from what
+they have in common, critiques and revises it as v1 did, and saves it as the
+conversation's skill; plus a `lasagnastack-agent optimize-skill` command. Until then,
+generate skills with v1 and paste them in.
+
+## 6. Web app: chat, preview, A2UI
 
 ```mermaid
 sequenceDiagram
     participant B as Browser (React)
-    participant W as Web backend (FastAPI)
+    participant W as Server (FastAPI)
     participant C as Conversations
     participant E as ChatEngine (editor)
     B->>W: POST /api/sessions
@@ -145,7 +304,7 @@ sequenceDiagram
     E-->>C: activity / delta / message / choices
     C-->>B: activity, delta, assistant, then A2UI choice card
     C->>C: draft changed? render preview
-    C-->>B: preview {url, timeline}; status idle
+    C-->>B: preview {url, timeline}, then status idle
     B->>W: POST /actions (A2UI "choose") → becomes the next message
 ```
 
@@ -163,7 +322,7 @@ sequenceDiagram
   browser remembers the conversation id) replays the conversation. Conversations live
   in the server's memory: a server restart starts a new one.
 
-## 6. Where to find things
+## 7. Where to find things
 
 ```
 src/lasagnastack_agent/
@@ -171,7 +330,7 @@ src/lasagnastack_agent/
 ├── capcut_mcp/      server, models, store, media, validate, catalog, writer, importer, preview
 ├── agent/           agents (editor + specialists), chat (ChatEngine), footage, video_model,
 │                    evals, cli, prompts/
-└── web/             app (FastAPI), conversations, ui (A2UI choice cards)
+└── server/          app (FastAPI), conversations, a2ui_messages (A2UI choice cards)
 client/
 ├── src/             App.tsx, components/{Chat,PreviewPanel,Markdown}.tsx,
 │                    lib/{api,useConversation}.ts
@@ -179,5 +338,5 @@ client/
 tests/
 ├── capcut_mcp/      models/validate/store, writer, preview/importer, end-to-end over MCP
 ├── agent/           footage/evals; a whole conversation offline (fakes.py: scripted LLM)
-└── web/             HTTP + SSE end to end; scenario.py (also the e2e test's backend)
+└── server/          HTTP + SSE end to end; scenario.py (also the e2e test's backend)
 ```

@@ -20,14 +20,14 @@ Runs locally on the Mac that has CapCut Desktop; cloud deployment comes later.
 
 ```
  ┌───────────────────────────────┬────────────────┐
- │ chat with the editor          │  current cut   │   Frontend (React + Vite)
+ │ chat with the editor          │  current cut   │   Client (React + Vite, client/)
  │ attachments · streamed replies│  9:16 preview  │
  │ activity · A2UI choice cards  │  timeline      │
  └───────────────┬───────────────┴───────▲────────┘
                  │ messages, files,      │ SSE: replies, activity,
                  │ A2UI actions          │ A2UI, preview
  ┌───────────────▼───────────────────────┴────────┐
- │ Web backend (FastAPI, lasagnastack-web)        │
+ │ Server (FastAPI, lasagnastack-web)             │
  │ editor agent (ADK) ──AgentTool──▶ director,    │
  │                                   critic,      │
  │                                   stylist,     │
@@ -39,15 +39,28 @@ Runs locally on the Mac that has CapCut Desktop; cloud deployment comes later.
  └────────────────────────────────────────────────┘
 ```
 
+### Who calls what
+
+The **editor** is the orchestrator: the only agent you talk to. It has its own tools, the
+four specialists as tools (`AgentTool`s), and a subset of the CapCut MCP tools. Each
+specialist has its own, narrower subset. Full matrix in
+[ARCHITECTURE §2](ARCHITECTURE.md#2-the-editor-and-its-tools).
+
 ```mermaid
 flowchart LR
-    YOU([you]) <-->|chat| ED[editor]
-    ED -->|small edits, previews, saving| MCP[(CapCut MCP)]
+    YOU([you]) <-->|chat| ED["editor<br/>(orchestrator)"]
+    ED --> OWN["own tools<br/>set_brief · list_uploads · analyse_footage<br/>watch_video · offer_choices"]
     ED -->|"first cut / rework"| D[director]
-    ED -->|"make it better"| C[critic: render, watch, fix]
-    ED -->|"finish it"| S[stylist: style, music, save]
-    ED --> P[captioner]
-    D & C & S --> MCP
+    ED -->|"review and fix"| C[critic]
+    ED -->|"style, music, save"| S[stylist]
+    ED -->|"post caption"| P[captioner]
+    ED -->|"small edits, previews,<br/>saving, importing"| MCP[(CapCut MCP<br/>22 tools)]
+    D -->|"build the cut"| MCP
+    C -->|"render, edit"| MCP
+    C --> W[watch_video]
+    S -->|"style, audio, save"| MCP
+    OWN -.-> G[(Gemini video model)]
+    W -.-> G
 ```
 
 ## Setup
@@ -74,7 +87,7 @@ Attach the clips from a shoot (and any stills or a music track), say what you wa
 a 30-second reel, cosy and upbeat"), and keep talking: "open on the noodle pull", "slow
 the second clip down", "add a title", "make it punchier", "finish it and write the
 caption". The right-hand panel always shows the current cut. **Account skill** sets your
-house style for the conversation.
+house style for the conversation (see [Skills](#skills)).
 
 **Terminal**:
 
@@ -98,23 +111,61 @@ claude mcp add lasagnastack-capcut -- uv --directory "$PWD" run lasagnastack-cap
 ## CapCut MCP server
 
 22 granular tools. An agent builds the reel one edit at a time, sees the whole timeline
-after every call, and can watch it before saving.
+after every call, and can watch it before saving. All times are seconds; `?` marks an
+optional parameter. Which agent may call which tool is in
+[ARCHITECTURE §2](ARCHITECTURE.md#2-the-editor-and-its-tools).
 
-| Tool | Does |
-|---|---|
-| `list_catalog` / `probe_media` | Allowed fonts, animations, transitions; a file's type, length, size |
-| `create_draft` / `list_drafts` / `get_draft` / `delete_draft` | Draft lifecycle |
-| `add_clip` / `update_clip` / `move_clip` / `remove_clip` | Main track: video or stills; trim, speed, volume, 9:16 crop, Ken Burns zoom, transition |
-| `set_caption` / `remove_caption` | Text scoped to one clip |
-| `add_overlay` / `update_overlay` / `remove_overlay` | Text at absolute times, may span cuts |
-| `add_audio` / `update_audio` / `remove_audio` | Music or voiceover, with fades |
-| `validate_draft` | Structural errors (blocking) and warnings |
-| `render_preview` | A small MP4 of the draft (ffmpeg) |
-| `save_draft` | Write the CapCut project and register it on CapCut's home screen |
-| `import_capcut_draft` | Read a CapCut draft (e.g. a hand edit) back into a draft |
+| Tool | Parameters | Does |
+|---|---|---|
+| `list_catalog` | | Every allowed font, text animation, transition, text position and crop mode |
+| `probe_media` | `path` | A file's type, duration, display size (rotation applied), fps, whether it has audio |
+| `create_draft` | `name`, `width?`, `height?`, `fps?` | A new empty draft (1080x1920, 30 fps by default) |
+| `list_drafts` | | Existing drafts, most recently edited first |
+| `get_draft` | `draft_id` | The full timeline: clips with derived positions, captions, overlays, audio |
+| `delete_draft` | `draft_id`, `remove_from_capcut?` | Deletes the spec, local build and previews; the CapCut project only if asked |
+| `add_clip` | `draft_id`, `source_path`, `source_start_s`, `source_end_s`, `speed?`, `volume?`, `crop_mode?`, `crop_offset_x?`, `zoom_start?`, `zoom_end?`, `transition_out?`, `index?` | A cut of a video, or a still, appended or inserted |
+| `update_clip` | `draft_id`, `clip_id`, then any of `add_clip`'s settings | Changes trim, speed, volume, crop, zoom or transition |
+| `move_clip` | `draft_id`, `clip_id`, `index` | Moves a clip in playback order |
+| `remove_clip` | `draft_id`, `clip_id` | Removes a clip and its caption |
+| `set_caption` | `draft_id`, `clip_id`, `text`, `start_s?`, `end_s?`, `position?`, text style* | Sets or replaces a clip's caption (times relative to the clip) |
+| `remove_caption` | `draft_id`, `clip_id` | Removes a clip's caption |
+| `add_overlay` | `draft_id`, `text`, `start_s`, `end_s`, `position?`, text style* | Text at absolute times, may span cuts (titles, CTAs) |
+| `update_overlay` | `draft_id`, `overlay_id`, any of `add_overlay`'s settings | Changes an overlay's text, timing, position or style |
+| `remove_overlay` | `draft_id`, `overlay_id` | Removes an overlay |
+| `add_audio` | `draft_id`, `source_path`, `source_start_s?`, `source_end_s?`, `timeline_start_s?`, `volume?`, `fade_in_s?`, `fade_out_s?` | Music or voiceover on its own track (fits the reel by default) |
+| `update_audio` | `draft_id`, `audio_id`, any of `add_audio`'s settings | Changes trim, position, volume or fades |
+| `remove_audio` | `draft_id`, `audio_id` | Removes an audio item |
+| `validate_draft` | `draft_id` | Structural errors (which block saving) and warnings |
+| `render_preview` | `draft_id`, `width?` | A small MP4 of the draft (ffmpeg), with its approximations listed |
+| `save_draft` | `draft_id`, `export_to_capcut?` | Writes the CapCut project and registers it on CapCut's home screen; re-saving replaces it |
+| `import_capcut_draft` | `path`, `name?` | Reads a CapCut draft folder (e.g. a hand edit) into a new draft |
+
+\* Text style: `font?`, `font_size?`, `color?`, `bold?`, `italic?`, `border_color?`,
+`border_width?`, `shadow?`, `background_color?`, `background_alpha?`, `animation_in?`,
+`animation_out?`. Fonts, animations, transitions, positions and crop modes are closed
+vocabularies (`list_catalog`).
 
 Tested against **CapCut Desktop 8.5.0 on macOS**. CapCut's draft format is private and
 undocumented; after a CapCut update, save a test draft and open it before relying on it.
+
+## Skills
+
+A skill is a Markdown file describing an account's house style (tone, title cards,
+colours, CTA wording), the same format as LasagnaStack v1's `--skill` files.
+
+- **Setting one**: paste it into **Account skill** in the web app (applies to that
+  conversation; a new chat starts without one), or pass `--skill skill.md` to
+  `lasagnastack-agent chat` / `make`.
+- **Where it goes**: it's stored in the conversation's state and written into the
+  prompts of the editor and all four specialists on every model call. The director,
+  critic and captioner are told it overrides their defaults; the stylist uses it for
+  colours and transitions. Footage analysis and video watching don't see it.
+- **Learning one from your edits (v1's `optimize-skill`)**: **not ported yet.** v1 read a
+  folder of hand-edited CapCut drafts and had an LLM write and critique a skill from them.
+  The pieces that exist here are `import_capcut_draft`, which reads those drafts, and
+  `lasagnastack-agent eval`, which compares an agent's draft with a hand edit. Until it's
+  ported, generate skills with v1 (`lasagnastack optimize-skill`) and paste the result in.
+  The planned design is in [ARCHITECTURE §5](ARCHITECTURE.md#5-skills).
 
 ## Configuration
 
@@ -126,11 +177,15 @@ mirrored in `.env.example`.
 | `LSA_GEMINI_API_KEY` | (required for agent runs) |
 | `LSA_AGENT_MODEL` / `LSA_VIDEO_MODEL` | `gemini-2.5-flash` |
 | `LSA_REVIEW_MAX_ROUNDS` | `3` render-watch-fix rounds per critic call |
+| `LSA_ANALYSE_MAX_WORKERS` | `4` clips analysed at once |
 | `LSA_DATA_ROOT_DIR` | `~/LasagnaStack-Agent/Data` (drafts, conversations, uploads, cache) |
 | `LSA_CAPCUT_DRAFTS_DIR` | `~/Movies/CapCut/User Data/Projects/com.lveditor.draft` |
 | `LSA_CAPCUT_APP_VERSION` | `8.5.0` |
 | `LSA_MEDIA_ROOT_DIRS` | empty (any local file); comma-separated allowlist |
 | `LSA_WEB_HOST` / `LSA_WEB_PORT` | `127.0.0.1` / `8200` |
+| `LSA_WEB_CORS_ORIGINS` | `http://localhost:5173` (the client's dev server) |
+| `LSA_CAPCUT_MCP_TRANSPORT` / `_HOST` / `_PORT` | `stdio` / `127.0.0.1` / `8100` (standalone server only) |
+| `LSA_LOG_LEVEL` | `INFO` |
 
 ## Development
 
@@ -138,7 +193,7 @@ mirrored in `.env.example`.
 |---|---|
 | Python tests (with coverage) | `uv run pytest` |
 | Lint, format, types | `uv run pre-commit run --all-files` |
-| Frontend dev server (proxies `/api` to :8200) | `cd client && npm run dev` |
+| Client dev server (proxies `/api` to :8200) | `cd client && npm run dev` |
 | Browser end-to-end test (scripted LLM, no key) | `cd client && npm run build && npm run e2e` |
 
 The tests run whole conversations offline: a scripted LLM plays the editor and its
