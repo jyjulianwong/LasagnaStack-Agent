@@ -1,4 +1,4 @@
-"""The web backend over real HTTP, with the scripted conversation (tests/web/scenario.py)."""
+"""The web backend over real HTTP, with the scripted conversation (tests/server/scenario.py)."""
 
 import json
 import socket
@@ -13,9 +13,9 @@ import pytest
 import uvicorn
 
 from lasagnastack_agent.common.settings import Settings
-from lasagnastack_agent.web import ui
-from lasagnastack_agent.web.app import create_app
-from tests.web import scenario
+from lasagnastack_agent.server import a2ui_messages
+from lasagnastack_agent.server.app import create_app
+from tests.server import scenario
 
 
 def free_port() -> int:
@@ -88,7 +88,7 @@ def test_chat_end_to_end(server: str, settings: Settings, landscape: Path, portr
     # The choice arrives as an A2UI v1.0 surface with a button per title.
     a2ui = [i["message"] for i in items if i["kind"] == "a2ui"]
     created = [m["createSurface"] for m in a2ui if "createSurface" in m]
-    assert created and created[0]["catalogId"] == ui.CATALOG_ID
+    assert created and created[0]["catalogId"] == a2ui_messages.CATALOG_ID
     buttons = [
         c for m in a2ui if "updateComponents" in m for c in m["updateComponents"]["components"]
         if c["component"] == "Button"
@@ -106,7 +106,7 @@ def test_chat_end_to_end(server: str, settings: Settings, landscape: Path, portr
     action = {"name": "choose", "surfaceId": surface_id, "context": {"option": scenario.TITLES[1]}}
     assert httpx.post(f"{server}/api/sessions/{session_id}/actions", json=action).status_code == 200
     items = read_until(server, session_id, idle_count(2))
-    assert {"kind": "a2ui", "message": ui.delete(surface_id)} in items
+    assert {"kind": "a2ui", "message": a2ui_messages.delete(surface_id)} in items
     assert {"kind": "user", "text": scenario.TITLES[1], "files": []} in items
     assert [i for i in items if i["kind"] == "preview"][-1]["overlays"] == [scenario.TITLES[1]]
 

@@ -21,8 +21,8 @@ needs. Today they all run on one Mac.
 |---|---|---|---|
 | CapCut MCP server | `capcut-mcp` | `lasagnastack-capcut-mcp` | Spawned over stdio by the agents, or standalone |
 | Agents (CLI: `chat`, `make`, `eval`) | `agent` (+ `capcut-mcp`) | `lasagnastack-agent` | Terminal |
-| Web backend | `web` (+ `agent`, `capcut-mcp`) | `lasagnastack-web` | 127.0.0.1:8200, serves `frontend/dist` |
-| Frontend | `frontend/` (npm) | `npm run dev` / `npm run build` | Browser |
+| Web server | `server` (+ `agent`, `capcut-mcp`) | `lasagnastack-web` | 127.0.0.1:8200, serves `client/dist` |
+| Client | `client/` (npm) | `npm run dev` / `npm run build` | Browser |
 
 `common/` (settings, JSON logging) is shared and depends on nothing beyond pydantic. The
 agents reach the MCP server only through MCP; the web backend renders the preview panel's
@@ -156,7 +156,7 @@ sequenceDiagram
   proportional blocks, the clip list with captions, text overlays, music, and whether it's
   in CapCut. Re-rendered after any turn that changed the draft.
 - **A2UI**: the editor's `offer_choices` tool call becomes an A2UI v1.0 surface (a
-  question and a Button per option) built in `web/ui.py`; the stock `A2uiSurface` renders
+  question and a Button per option) built in `server/a2ui_messages.py`; the stock `A2uiSurface` renders
   it, and the click returns as a standard A2UI action. v1.0 `Text` has only `body` and
   `caption` variants.
 - **Transcript replay**: every item except reply deltas is kept, so a reload (the
@@ -172,7 +172,7 @@ src/lasagnastack_agent/
 ├── agent/           agents (editor + specialists), chat (ChatEngine), footage, video_model,
 │                    evals, cli, prompts/
 └── web/             app (FastAPI), conversations, ui (A2UI choice cards)
-frontend/
+client/
 ├── src/             App.tsx, components/{Chat,PreviewPanel,Markdown}.tsx,
 │                    lib/{api,useConversation}.ts
 └── e2e/             Playwright: attach → ask → choose → edit → reload → new chat

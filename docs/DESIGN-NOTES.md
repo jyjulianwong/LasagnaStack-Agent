@@ -74,7 +74,7 @@ clip down" shows its result without asking.
 A2UI is used where the agent needs structured input from you: the editor's
 `offer_choices` tool becomes an A2UI card of buttons between messages, and a click comes
 back as an A2UI action that becomes your next message. The cards are built from the tool
-call's arguments (`web/ui.py`), not written by the model: the model decides *that* it
+call's arguments (`server/a2ui_messages.py`), not written by the model: the model decides *that* it
 wants a choice and what the options are; it doesn't spend tokens on UI markup. Richer
 cards (e.g. a hook picker with clip thumbnails) are the same pattern with more
 components or a custom catalog.

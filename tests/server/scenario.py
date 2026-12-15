@@ -1,6 +1,6 @@
 """A scripted conversation for the web app, played by the real ChatEngine with a fake LLM.
 
-Used by the HTTP tests and, via `python -m tests.web.scenario PORT`, as the backend of
+Used by the HTTP tests and, via `python -m tests.server.scenario PORT`, as the backend of
 the frontend's Playwright test: the real web app, ADK runner, specialists and CapCut
 MCP server, with only Gemini replaced.
 
@@ -103,7 +103,7 @@ if __name__ == "__main__":
 
     import uvicorn
 
-    from lasagnastack_agent.web.app import create_app
+    from lasagnastack_agent.server.app import create_app
 
     root = Path(tempfile.mkdtemp())
     (root / "capcut").mkdir()

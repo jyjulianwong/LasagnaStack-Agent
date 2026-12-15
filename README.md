@@ -57,7 +57,7 @@ brew install ffmpeg node
 uv sync --all-extras --all-groups
 uv run pre-commit install
 cp .env.example .env              # then set LSA_GEMINI_API_KEY
-(cd frontend && npm install && npm run build)
+(cd client && npm install && npm run build)
 ```
 
 Get a Gemini key at [aistudio.google.com/apikey](https://aistudio.google.com/apikey).
@@ -138,8 +138,8 @@ mirrored in `.env.example`.
 |---|---|
 | Python tests (with coverage) | `uv run pytest` |
 | Lint, format, types | `uv run pre-commit run --all-files` |
-| Frontend dev server (proxies `/api` to :8200) | `cd frontend && npm run dev` |
-| Browser end-to-end test (scripted LLM, no key) | `cd frontend && npm run build && npm run e2e` |
+| Frontend dev server (proxies `/api` to :8200) | `cd client && npm run dev` |
+| Browser end-to-end test (scripted LLM, no key) | `cd client && npm run build && npm run e2e` |
 
 The tests run whole conversations offline: a scripted LLM plays the editor and its
 specialists through the real ADK runner and MCP server, and a canned video model stands

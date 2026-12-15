@@ -965,7 +965,7 @@ capcut-mcp = [
     { name = "pycapcut" },
     { name = "pymediainfo" },
 ]
-web = [
+server = [
     { name = "fastapi" },
     { name = "python-multipart" },
     { name = "uvicorn", extra = ["standard"] },
@@ -984,7 +984,7 @@ dev = [
 [package.metadata]
 requires-dist = [
     { name = "av", marker = "extra == 'agent'", specifier = ">=14.0,<17.0" },
-    { name = "fastapi", marker = "extra == 'web'", specifier = ">=0.120,<1.0" },
+    { name = "fastapi", marker = "extra == 'server'", specifier = ">=0.120,<1.0" },
     { name = "google-adk", marker = "extra == 'agent'", specifier = ">=2.16,<3.0" },
     { name = "google-genai", marker = "extra == 'agent'", specifier = ">=3.0,<4.0" },
     { name = "mcp", marker = "extra == 'capcut-mcp'", specifier = ">=1.20,<2.0" },
@@ -994,11 +994,11 @@ requires-dist = [
     { name = "pydantic", specifier = ">=2.9,<3.0" },
     { name = "pydantic-settings", specifier = ">=2.6,<3.0" },
     { name = "pymediainfo", marker = "extra == 'capcut-mcp'", specifier = ">=7.0,<8.0" },
-    { name = "python-multipart", marker = "extra == 'web'", specifier = ">=0.0.20,<1.0" },
+    { name = "python-multipart", marker = "extra == 'server'", specifier = ">=0.0.20,<1.0" },
     { name = "scenedetect", marker = "extra == 'agent'", specifier = ">=0.7,<0.8" },
-    { name = "uvicorn", extras = ["standard"], marker = "extra == 'web'", specifier = ">=0.32,<1.0" },
+    { name = "uvicorn", extras = ["standard"], marker = "extra == 'server'", specifier = ">=0.32,<1.0" },
 ]
-provides-extras = ["capcut-mcp", "agent", "web"]
+provides-extras = ["capcut-mcp", "agent", "server"]
 
 [package.metadata.requires-dev]
 dev = [

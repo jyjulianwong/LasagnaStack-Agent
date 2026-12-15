@@ -49,7 +49,7 @@ class Settings(BaseSettings):
     # Footage analysis calls in flight at once.
     analyse_max_workers: int = 4
 
-    # Web backend only (src/lasagnastack_agent/web/).
+    # Web backend only (src/lasagnastack_agent/server/).
     web_host: str = "127.0.0.1"
     web_port: int = 8200
     # The frontend's origin(s), comma-separated, for CORS during `npm run dev`.

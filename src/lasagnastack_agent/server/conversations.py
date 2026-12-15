@@ -20,7 +20,7 @@ from lasagnastack_agent.agent import agents
 from lasagnastack_agent.agent.chat import ChatEngine
 from lasagnastack_agent.capcut_mcp import preview
 from lasagnastack_agent.capcut_mcp.store import DraftStore
-from lasagnastack_agent.web import ui
+from lasagnastack_agent.server import a2ui_messages
 
 logger = logging.getLogger(__name__)
 
@@ -90,14 +90,14 @@ class Conversations:
     def choose(self, session_id: str, action: dict[str, Any]) -> None:
         """An A2UI action from a choices surface: the pick becomes the next message."""
         conversation = self.get(session_id)
-        if action.get("name") != ui.CHOOSE_ACTION:
+        if action.get("name") != a2ui_messages.CHOOSE_ACTION:
             raise ValueError(f"unknown action {action.get('name')!r}")
         option = str((action.get("context") or {}).get("option") or "").strip()
         if not option:
             raise ValueError("no option chosen")
         surface_id = str(action.get("surfaceId") or "")
         if surface_id:
-            self._emit(conversation, {"kind": "a2ui", "message": ui.delete(surface_id)})
+            self._emit(conversation, {"kind": "a2ui", "message": a2ui_messages.delete(surface_id)})
         self.send(session_id, option)
 
     async def follow(self, session_id: str) -> Any:
@@ -145,7 +145,9 @@ class Conversations:
                     surface_id = f"choices_{conversation.surfaces}"
                     cards += [
                         {"kind": "a2ui", "message": message}
-                        for message in ui.choices(surface_id, item.question, item.options)
+                        for message in a2ui_messages.choices(
+                            surface_id, item.question, item.options
+                        )
                     ]
                 elif item.kind == "error":
                     self._emit(conversation, {"kind": "error", "text": item.text})

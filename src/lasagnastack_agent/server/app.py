@@ -8,7 +8,7 @@
     POST /api/sessions/{id}/actions       an A2UI action from a chat surface
     GET  /api/sessions/{id}/events        Server-Sent Events: the transcript, then live
     GET  /api/sessions/{id}/preview.mp4   the current cut
-    GET  /                                the built frontend (frontend/dist), if present
+    GET  /                                the built frontend (client/dist), if present
 
 Event items: user, files, assistant, delta (streamed, not replayed), activity, a2ui,
 preview, error, status.
@@ -34,11 +34,11 @@ from lasagnastack_agent.agent.chat import ChatEngine
 from lasagnastack_agent.capcut_mcp.media import kind_of
 from lasagnastack_agent.common.logging import configure_logging
 from lasagnastack_agent.common.settings import Settings, get_settings
-from lasagnastack_agent.web.conversations import Conversations
+from lasagnastack_agent.server.conversations import Conversations
 
 logger = logging.getLogger(__name__)
 
-FRONTEND_DIST = Path(__file__).resolve().parents[3] / "frontend" / "dist"
+CLIENT_DIST = Path(__file__).resolve().parents[3] / "client" / "dist"
 
 
 class NewSession(BaseModel):
@@ -160,8 +160,8 @@ def create_app(settings: Settings, engine: ChatEngine | None = None) -> FastAPI:
             raise HTTPException(404, "no preview yet")
         return FileResponse(path, media_type="video/mp4")
 
-    if FRONTEND_DIST.is_dir():
-        app.mount("/", StaticFiles(directory=FRONTEND_DIST, html=True), name="frontend")
+    if CLIENT_DIST.is_dir():
+        app.mount("/", StaticFiles(directory=CLIENT_DIST, html=True), name="client")
     return app
 
 

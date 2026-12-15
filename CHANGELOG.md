@@ -2,6 +2,13 @@
 
 The repo isn't versioned; entries are dated.
 
+## 2026-12-15: renames
+
+`src/lasagnastack_agent/web/` → `server/` (its `ui.py` → `a2ui_messages.py`), `frontend/` →
+`client/`, `tests/web/` → `tests/server/`, and the `web` extra → `server`. The
+`lasagnastack-web` command and the `LSA_WEB_*` settings keep their names. Entries below use
+the old paths.
+
 ## 2026-12-15: a chat interface; the editor is one conversational agent
 
 Deviates from the previous entry's design, at the owner's request: the UI must be a
@@ -17,7 +24,7 @@ it. A fixed workflow with one approval card couldn't do that.
   and counts tokens per agent. Removed: `agent/run.py`, `agent/approval.py`, the
   `review_gate`/approval nodes, `--review`.
 - **CLI**: new `lasagnastack-agent chat`; `make` is now one message to the same editor.
-- **Web**: conversations with transcript replay (`web/conversations.py`); uploads,
+- **Web**: conversations with transcript replay (`server/conversations.py`); uploads,
   messages, A2UI actions and the preview over HTTP + SSE. The only A2UI surface is now
   the editor's choice card. Removed: `web/runs.py`, the progress/review/result surfaces.
 - **Frontend**: chat on the left (streamed Markdown replies, attachments with live clip
@@ -44,7 +51,7 @@ cost/latency `report.json`. MLflow is dropped for now (see `docs/DESIGN-NOTES.md
 
 **Web app**: `lasagnastack-web` (FastAPI) runs the workflow and streams A2UI v1.0
 surfaces over SSE: live progress, a review card (preview video, notes, approve or
-request changes), and the result. `frontend/` is Vite + React + TypeScript + Tailwind
+request changes), and the result. `client/` is Vite + React + TypeScript + Tailwind
 with `@a2ui/react`, tested end to end with Playwright against a fake runner.
 
 Found while porting the inverter: v1's reads animations and borders from fields pyCapCut

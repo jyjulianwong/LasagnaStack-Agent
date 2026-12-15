@@ -1,4 +1,4 @@
-// The backend contract (src/lasagnastack_agent/web/app.py).
+// The backend contract (src/lasagnastack_agent/server/app.py).
 
 export interface PreviewClip {
   index: number;
